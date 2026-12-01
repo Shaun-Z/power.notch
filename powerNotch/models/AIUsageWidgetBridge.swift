@@ -22,6 +22,7 @@ enum AIUsageWidgetSync {
         snapshots: [AIProviderID: AIProviderSnapshot],
         dailyHistories: [AIProviderID: [AIUsageWidgetDailyPoint]] = [:],
         hourlyHistories: [AIProviderID: [AIUsageWidgetDailyPoint]] = [:],
+        deviceHistories: [AIProviderID: [AIUsageWidgetDeviceHistory]] = [:],
         showRemainingPercent: Bool,
         hideAccountEmails: Bool
     ) {
@@ -98,7 +99,10 @@ enum AIUsageWidgetSync {
                 balance: widgetBalance,
                 dailyHistory: history,
                 hourlyHistory: hourlyHistory,
-                costCurrencySymbol: currencySymbol
+                costCurrencySymbol: currencySymbol,
+                deviceHistories: deviceHistories[provider].map {
+                    AIUsageWidgetDeviceSelection.labeledHistories($0, hideDeviceNames: hideAccountEmails)
+                }
             )
         }
 

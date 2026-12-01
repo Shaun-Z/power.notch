@@ -213,7 +213,10 @@ private final class SubprocessExecution: @unchecked Sendable {
     private var continuation: CheckedContinuation<Int32, Error>?
     private var cancelled = false
 
-    func start(executableURL: URL, arguments: [String], continuation: CheckedContinuation<Int32, Error>) {
+    func start(
+        executableURL: URL, arguments: [String], standardInput: FileHandle?,
+        standardOutput: Pipe?, standardError: Pipe?, continuation: CheckedContinuation<Int32, Error>
+    ) {
         lock.lock()
         guard !cancelled else {
             lock.unlock()
@@ -223,6 +226,9 @@ private final class SubprocessExecution: @unchecked Sendable {
         self.continuation = continuation
         process.executableURL = executableURL
         process.arguments = arguments
+        if let standardInput { process.standardInput = standardInput }
+        if let standardOutput { process.standardOutput = standardOutput }
+        if let standardError { process.standardError = standardError }
         process.terminationHandler = { [self] process in finish(.success(process.terminationStatus)) }
         do {
             try process.run()
@@ -255,7 +261,10 @@ private final class SubprocessExecution: @unchecked Sendable {
 }
 
 public enum SubprocessTimeoutRunner {
-    public static func run(executableURL: URL, arguments: [String], timeout: Duration) async throws -> Int32 {
+    public static func run(
+        executableURL: URL, arguments: [String], timeout: Duration,
+        standardInput: FileHandle? = nil, standardOutput: Pipe? = nil, standardError: Pipe? = nil
+    ) async throws -> Int32 {
         let execution = SubprocessExecution()
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
@@ -264,7 +273,10 @@ public enum SubprocessTimeoutRunner {
                 group.addTask {
                     try await withTaskCancellationHandler {
                         try await withCheckedThrowingContinuation {
-                            execution.start(executableURL: executableURL, arguments: arguments, continuation: $0)
+                            execution.start(
+                                executableURL: executableURL, arguments: arguments, standardInput: standardInput,
+                                standardOutput: standardOutput, standardError: standardError, continuation: $0
+                            )
                         }
                     } onCancel: { execution.cancel() }
                 }

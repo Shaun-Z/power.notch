@@ -75,11 +75,13 @@ enum AIUsageChartRange: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    func points(for page: AIUsageWidgetProviderPage) -> [AIUsageWidgetDailyPoint] {
+    func points(for page: AIUsageWidgetProviderPage, device: AIUsageWidgetDeviceHistory? = nil) -> [AIUsageWidgetDailyPoint] {
+        let daily = device?.dailyHistory ?? page.dailyHistory
+        let hourly = device?.hourlyHistory ?? page.hourlyHistory
         switch self {
-        case .day: return Array(page.hourlyHistory.suffix(24))
-        case .week: return Array(page.dailyHistory.suffix(7))
-        case .month: return Array(page.dailyHistory.suffix(30))
+        case .day: return Array(hourly.suffix(24))
+        case .week: return Array(daily.suffix(7))
+        case .month: return Array(daily.suffix(30))
         }
     }
 }
@@ -111,6 +113,7 @@ extension AIUsageWidgetProviderPage {
 
 enum AIUsageWidgetStore {
     private static let chartMetricKey = "aiUsageWidget.large.selectedChartMetric"
+    private static let chartDeviceKey = "aiUsageWidget.large.selectedChartDevice"
     private static let chartRangeKey = "aiUsageWidget.large.selectedChartRange"
 
     #if WIDGET_PREVIEW_HOST
@@ -137,6 +140,7 @@ enum AIUsageWidgetStore {
         }
         defaults.removeObject(forKey: chartMetricKey)
         defaults.removeObject(forKey: chartRangeKey)
+        defaults.removeObject(forKey: chartDeviceKey)
         notifyPreviewStoreChanged()
     }
     #endif
@@ -206,6 +210,21 @@ enum AIUsageWidgetStore {
 
     static func setSelectedChartRange(_ range: AIUsageChartRange) {
         defaults.set(range.rawValue, forKey: chartRangeKey)
+        #if WIDGET_PREVIEW_HOST
+        notifyPreviewStoreChanged()
+        #endif
+    }
+
+    static func selectedChartDeviceID() -> String? {
+        defaults.string(forKey: chartDeviceKey)
+    }
+
+    static func setSelectedChartDeviceID(_ deviceID: String?) {
+        if let deviceID {
+            defaults.set(deviceID, forKey: chartDeviceKey)
+        } else {
+            defaults.removeObject(forKey: chartDeviceKey)
+        }
         #if WIDGET_PREVIEW_HOST
         notifyPreviewStoreChanged()
         #endif

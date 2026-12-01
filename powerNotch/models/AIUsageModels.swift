@@ -116,7 +116,7 @@ enum AIProviderID: String, CaseIterable, Identifiable, Codable, Sendable {
         case .codex:
             return "Auto-reads ~/.codex/auth.json or ~/.local/share/opencode/auth.json (openai), or enter an OAuth token."
         case .claude:
-            return "Auto-reads ~/.claude/.credentials.json, ~/.local/share/opencode/auth.json (anthropic), or enter an OAuth token / Admin key (sk-ant-admin...)."
+            return "Reads Claude Code login from the macOS Keychain (enable external CLI Keychain reads below), ~/.claude/.credentials.json, ~/.local/share/opencode/auth.json (anthropic), or enter an OAuth token / Admin key (sk-ant-admin...)."
         case .antigravity:
             return "Auto-probes `agy --print /usage` CLI & local conversation DBs (~/.gemini/antigravity), or enter a Google Cloud Code OAuth access token."
         case .copilot:
@@ -884,6 +884,18 @@ enum AIUsageKeychainStore {
     static func writeSecret(_ value: String, for provider: AIProviderID, kind: String = "secret") {
         let key = "\(provider.rawValue).\(kind)"
         store.write(value, account: key)
+    }
+
+    /// Attributes only; never request secret data or display authentication UI.
+    static func externalGenericPasswordExists(service: String) -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail
+        ]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
     }
 
     /// Reads an external Keychain item (such as `Claude Code-credentials`) ONLY when the user

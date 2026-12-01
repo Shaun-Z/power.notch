@@ -591,6 +591,64 @@ struct AIUsageWidgetPayload: Codable, Sendable {
     )
 }
 
+struct AIUsageWidgetDeviceHistory: Codable, Identifiable, Sendable, Equatable {
+    let deviceID: String
+    let displayName: String
+    let platform: String
+    let isLocal: Bool
+    let updatedAt: Date
+    let dailyHistory: [AIUsageWidgetDailyPoint]
+    let hourlyHistory: [AIUsageWidgetDailyPoint]
+
+    var id: String { deviceID }
+}
+
+enum AIUsageWidgetDeviceSelection {
+    /// A nil ID represents All devices, including when the saved device no longer exists.
+    static func selectedDevice(
+        _ savedID: String?,
+        in histories: [AIUsageWidgetDeviceHistory]
+    ) -> AIUsageWidgetDeviceHistory? {
+        histories.first { $0.deviceID == savedID }
+    }
+
+    static func nextDeviceID(
+        after savedID: String?,
+        in histories: [AIUsageWidgetDeviceHistory]
+    ) -> String? {
+        guard let index = histories.firstIndex(where: { $0.deviceID == savedID }) else {
+            return histories.first?.deviceID
+        }
+        return histories.dropFirst(index + 1).first?.deviceID
+    }
+
+    /// Sort names before redacting them so numbering stays stable across updates.
+    /// This also produces the order used by the widget's cycle control.
+    static func labeledHistories(
+        _ histories: [AIUsageWidgetDeviceHistory],
+        hideDeviceNames: Bool
+    ) -> [AIUsageWidgetDeviceHistory] {
+        let ordered = histories.sorted { lhs, rhs in
+            if lhs.isLocal != rhs.isLocal { return lhs.isLocal }
+            let order = lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName)
+            if order != .orderedSame { return order == .orderedAscending }
+            return lhs.deviceID < rhs.deviceID
+        }
+        guard hideDeviceNames else { return ordered }
+        return ordered.enumerated().map { index, history in
+            AIUsageWidgetDeviceHistory(
+                deviceID: history.deviceID,
+                displayName: history.isLocal ? "This Mac" : "Device \(index + 1)",
+                platform: history.platform,
+                isLocal: history.isLocal,
+                updatedAt: history.updatedAt,
+                dailyHistory: history.dailyHistory,
+                hourlyHistory: history.hourlyHistory
+            )
+        }
+    }
+}
+
 struct AIUsageWidgetProviderPage: Codable, Identifiable, Sendable, Equatable {
     let id: String
     let displayName: String
@@ -616,6 +674,7 @@ struct AIUsageWidgetProviderPage: Codable, Identifiable, Sendable, Equatable {
     /// refresh, so these buckets come from usage logs only.
     let hourlyHistory: [AIUsageWidgetDailyPoint]
     let costCurrencySymbol: String
+    let deviceHistories: [AIUsageWidgetDeviceHistory]?
 
     init(
         id: String,
@@ -639,7 +698,8 @@ struct AIUsageWidgetProviderPage: Codable, Identifiable, Sendable, Equatable {
         balance: AIUsageWidgetBalance?,
         dailyHistory: [AIUsageWidgetDailyPoint] = [],
         hourlyHistory: [AIUsageWidgetDailyPoint] = [],
-        costCurrencySymbol: String = "$"
+        costCurrencySymbol: String = "$",
+        deviceHistories: [AIUsageWidgetDeviceHistory]? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -663,6 +723,7 @@ struct AIUsageWidgetProviderPage: Codable, Identifiable, Sendable, Equatable {
         self.dailyHistory = dailyHistory
         self.hourlyHistory = hourlyHistory
         self.costCurrencySymbol = costCurrencySymbol
+        self.deviceHistories = deviceHistories
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -670,7 +731,7 @@ struct AIUsageWidgetProviderPage: Codable, Identifiable, Sendable, Equatable {
         case accentRed, accentGreen, accentBlue
         case innerRed, innerGreen, innerBlue
         case planName, accountLabel, sourceLabel, statusNote, errorMessage, updatedAt
-        case ringGroups, balance, dailyHistory, hourlyHistory, costCurrencySymbol
+        case ringGroups, balance, dailyHistory, hourlyHistory, costCurrencySymbol, deviceHistories
     }
 
     init(from decoder: Decoder) throws {
@@ -697,6 +758,7 @@ struct AIUsageWidgetProviderPage: Codable, Identifiable, Sendable, Equatable {
         dailyHistory = try c.decodeIfPresent([AIUsageWidgetDailyPoint].self, forKey: .dailyHistory) ?? []
         hourlyHistory = try c.decodeIfPresent([AIUsageWidgetDailyPoint].self, forKey: .hourlyHistory) ?? []
         costCurrencySymbol = try c.decodeIfPresent(String.self, forKey: .costCurrencySymbol) ?? "$"
+        deviceHistories = try c.decodeIfPresent([AIUsageWidgetDeviceHistory].self, forKey: .deviceHistories)
     }
 
     var allWindows: [AIUsageWidgetWindow] {

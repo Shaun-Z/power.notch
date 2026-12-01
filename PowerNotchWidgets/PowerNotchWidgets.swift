@@ -114,6 +114,7 @@ struct AIUsageWidgetEntryView: View {
                         showRemaining: showRemaining,
                         selectedChartMetric: selectedChartMetric,
                         selectedChartRange: selectedChartRange,
+                        selectedChartDeviceID: AIUsageWidgetStore.selectedChartDeviceID(),
                         updatedAt: updatedAt,
                         referenceDate: entry.date
                     )
@@ -598,6 +599,7 @@ private struct LargeProviderPageView: View {
     let showRemaining: Bool
     let selectedChartMetric: AIUsageChartMetric
     let selectedChartRange: AIUsageChartRange
+    var selectedChartDeviceID: String? = nil
     let updatedAt: Date?
     let referenceDate: Date
 
@@ -667,6 +669,7 @@ private struct LargeProviderPageView: View {
                 page: page,
                 selectedMetric: selectedChartMetric,
                 selectedRange: selectedChartRange,
+                selectedDeviceID: selectedChartDeviceID,
                 referenceDate: referenceDate
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -971,7 +974,20 @@ private struct LargeTrendCard: View {
     let page: AIUsageWidgetProviderPage
     let selectedMetric: AIUsageChartMetric
     let selectedRange: AIUsageChartRange
+    let selectedDeviceID: String?
     let referenceDate: Date
+
+    private var deviceHistories: [AIUsageWidgetDeviceHistory] { page.deviceHistories ?? [] }
+
+    private var selectedDevice: AIUsageWidgetDeviceHistory? {
+        AIUsageWidgetDeviceSelection.selectedDevice(
+            selectedDeviceID, in: deviceHistories
+        )
+    }
+
+    private var costCurrencySymbol: String {
+        selectedDevice == nil ? page.costCurrencySymbol : "≈$"
+    }
 
     private struct IndexedPoint: Identifiable {
         let index: Int
@@ -983,7 +999,7 @@ private struct LargeTrendCard: View {
     }
 
     private var resolvedHistory: [AIUsageWidgetDailyPoint] {
-        let window = selectedRange.points(for: page)
+        let window = selectedRange.points(for: page, device: selectedDevice)
         if !window.isEmpty {
             return window
         }
@@ -1051,6 +1067,9 @@ private struct LargeTrendCard: View {
                     .padding(1.5)
                     .background(Capsule().fill(Color.primary.opacity(0.06)))
                     .fixedSize()
+                    if !deviceHistories.isEmpty {
+                        devicePill
+                    }
                 }
                 .layoutPriority(1)
 
@@ -1211,6 +1230,29 @@ private struct LargeTrendCard: View {
         .frame(minHeight: 56, maxHeight: .infinity)
     }
 
+    private var devicePill: some View {
+        let label = selectedDevice.map { $0.isLocal ? "This Mac" : $0.displayName } ?? "All devices"
+        let nextID = AIUsageWidgetDeviceSelection.nextDeviceID(after: selectedDevice?.deviceID, in: deviceHistories)
+        return Button(intent: AIUsageWidgetSelectChartDeviceIntent(deviceID: nextID)) {
+            HStack(spacing: 3) {
+                Text(label)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 6.5, weight: .semibold))
+            }
+            .font(.system(size: 8.5, weight: .medium, design: .rounded))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 3.5)
+            .background(Capsule().fill(Color.primary.opacity(0.08)))
+            .frame(maxWidth: 95)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Trend device: \(label)")
+        .accessibilityHint("Switches to the next device")
+    }
+
     @ViewBuilder
     private func rangePill(_ range: AIUsageChartRange) -> some View {
         let isActive = range == selectedRange
@@ -1284,7 +1326,7 @@ private struct LargeTrendCard: View {
             return t > 0 ? formatCompactCount(Double(t)) : "—"
         case .cost:
             let c = window.reduce(0) { $0 + max(0, $1.cost) }
-            return c > 0.0001 ? formatCompactCurrency(c, symbol: page.costCurrencySymbol) : "—"
+            return c > 0.0001 ? formatCompactCurrency(c, symbol: costCurrencySymbol) : "—"
         case .requests:
             let r = window.reduce(0) { $0 + max(0, $1.requests) }
             return r > 0 ? formatCompactCount(Double(r)) : "—"
@@ -1296,7 +1338,7 @@ private struct LargeTrendCard: View {
         case .tokens, .requests:
             return formatCompactCount(value)
         case .cost:
-            return formatCompactCurrency(value, symbol: page.costCurrencySymbol)
+            return formatCompactCurrency(value, symbol: costCurrencySymbol)
         }
     }
 
@@ -1306,7 +1348,7 @@ private struct LargeTrendCard: View {
         case .tokens, .requests:
             return formatCompactCount(value)
         case .cost:
-            return formatAxisCurrency(value, symbol: page.costCurrencySymbol)
+            return formatAxisCurrency(value, symbol: costCurrencySymbol)
         }
     }
 
@@ -1818,6 +1860,33 @@ private enum AIUsageWidgetPreviewFixtures {
         ]
         let agHistory = Array(antigravityDaily.dropLast(7)) + makeDailyHistory(days: 7, referenceDate: now, values: last7)
 
+        let agHourly = makeHourlyHistory(referenceDate: now)
+        func splitHistory(_ history: [AIUsageWidgetDailyPoint], local: Bool) -> [AIUsageWidgetDailyPoint] {
+            history.enumerated().map { index, point in
+                let share = index.isMultiple(of: 3) ? 3 : 1
+                let localTokens = point.tokens / 4 * Int64(share)
+                let localRequests = point.requests / 4 * share
+                let localCost = point.cost * Double(share) / 4
+                return AIUsageWidgetDailyPoint(
+                    dayKey: point.dayKey,
+                    tokens: local ? localTokens : point.tokens - localTokens,
+                    cost: local ? localCost : point.cost - localCost,
+                    requests: local ? localRequests : point.requests - localRequests
+                )
+            }
+        }
+        let sampleDevices = [true, false].map { local in
+            AIUsageWidgetDeviceHistory(
+                deviceID: local ? "preview-mac" : "preview-linux",
+                displayName: local ? "This Mac" : "Linux Workstation",
+                platform: local ? "macos" : "linux",
+                isLocal: local,
+                updatedAt: now,
+                dailyHistory: splitHistory(agHistory, local: local),
+                hourlyHistory: splitHistory(agHourly, local: local)
+            )
+        }
+
         let ag2Pool = AIUsageWidgetProviderPage(
             id: "antigravity",
             displayName: "Antigravity",
@@ -1880,8 +1949,9 @@ private enum AIUsageWidgetPreviewFixtures {
             ],
             balance: nil,
             dailyHistory: agHistory,
-            hourlyHistory: makeHourlyHistory(referenceDate: now),
-            costCurrencySymbol: "≈$"
+            hourlyHistory: agHourly,
+            costCurrencySymbol: "≈$",
+            deviceHistories: sampleDevices
         )
 
         let claude1Pool = AIUsageWidgetProviderPage(
@@ -2529,6 +2599,7 @@ struct PowerNotchWidgetsPreviewGalleryView: View {
                                     showRemaining: effectiveShowRemaining,
                                     selectedChartMetric: metric,
                                     selectedChartRange: range,
+                                    selectedChartDeviceID: AIUsageWidgetStore.selectedChartDeviceID(),
                                     updatedAt: largeResolved.page.updatedAt ?? payload?.updatedAt,
                                     referenceDate: referenceDate
                                 )

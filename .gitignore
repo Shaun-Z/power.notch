@@ -54,3 +54,4 @@ build/
 *.dSYM
 
 /.agents/
+/.agents/.runtime/paseo-agent-team/

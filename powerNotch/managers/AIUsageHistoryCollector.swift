@@ -111,11 +111,13 @@ enum AIUsageHistoryCollector {
         saveLedger(ledger, to: url)
     }
 
-    /// The window a trend chart covers. Day buckets feed the 7-/30-day views; hour buckets feed
-    /// the 1-day view, which only usage logs can fill — a wallet balance is sampled per refresh.
-    nonisolated enum HistoryBucket: Sendable {
-        case lastDays(Int)
-        case lastHours(Int)
+    struct AIUsageHistoryCollectionResult: Sendable {
+        let daily: [AIProviderID: [AIUsageWidgetDailyPoint]]
+        let hourly: [AIProviderID: [AIUsageWidgetDailyPoint]]
+        let deviceHistories: [AIProviderID: [AIUsageWidgetDeviceHistory]]
+        let syncedDevices: [AIUsageSyncedDeviceSummary]
+        let syncError: String?
+        let ignoredSyncFileCount: Int
     }
 
     /// Collects the 30-day daily usage series for all enabled providers off the main thread.
@@ -126,14 +128,13 @@ enum AIUsageHistoryCollector {
         rates: AIUsageCurrencyRates = .fallback,
         now: Date = Date()
     ) -> [AIProviderID: [AIUsageWidgetDailyPoint]] {
-        collectHistories(
-            bucket: .lastDays(30),
+        collectHistoriesBundle(
             for: providers,
             snapshots: snapshots,
             realUserHomePath: realUserHomePath,
             rates: rates,
             now: now
-        )
+        ).daily
     }
 
     /// Collects the last 24 hours bucketed per hour.
@@ -144,164 +145,190 @@ enum AIUsageHistoryCollector {
         rates: AIUsageCurrencyRates = .fallback,
         now: Date = Date()
     ) -> [AIProviderID: [AIUsageWidgetDailyPoint]] {
-        collectHistories(
-            bucket: .lastHours(24),
+        collectHistoriesBundle(
             for: providers,
             snapshots: snapshots,
             realUserHomePath: realUserHomePath,
             rates: rates,
             now: now
-        )
+        ).hourly
     }
 
-    nonisolated private static func collectHistories(
-        bucket: HistoryBucket,
+    /// Collects both 30-day daily and 24-hour hourly histories in a single log scan pass,
+    /// exporting local UTC-hour buckets when opted in and merging cached peer snapshots.
+    nonisolated static func collectHistoriesBundle(
         for providers: [AIProviderID],
         snapshots: [AIProviderID: AIProviderSnapshot],
         realUserHomePath: String,
-        rates: AIUsageCurrencyRates,
-        now: Date
-    ) -> [AIProviderID: [AIUsageWidgetDailyPoint]] {
-        let dayKeys: [String]
-        let cutoffDate: Date
-        let formatter: DateFormatter
-        switch bucket {
-        case .lastDays(let days):
-            dayKeys = recentDayKeys(days: days, now: now)
-            let cal = Calendar.current
-            cutoffDate = cal.date(byAdding: .day, value: -days, to: cal.startOfDay(for: now))
-                ?? now.addingTimeInterval(-Double(days) * 86400)
-            formatter = makeDayFormatter()
-        case .lastHours(let hours):
-            dayKeys = recentHourKeys(hours: hours, now: now)
-            cutoffDate = now.addingTimeInterval(-Double(hours) * 3600)
-            formatter = AIUsageTrendWindow.hourFormatter()
-        }
-        let validKeySet = Set(dayKeys)
+        rates: AIUsageCurrencyRates = .fallback,
+        localDeviceID: String? = nil,
+        localDeviceName: String = "",
+        remoteMachines: [AIUsageRemoteMachine] = [],
+        exportLocal: Bool = false,
+        now: Date = Date()
+    ) -> AIUsageHistoryCollectionResult {
+        let utcHourKeys = AIUsageMultiDeviceSync.utcHourKeys(days: 31, now: now)
+        let validUTCHourSet = Set(utcHourKeys)
+        let utcFormatter = AIUsageMultiDeviceSync.utcHourFormatter()
+        let cutoffDate = now.addingTimeInterval(-31.5 * 86400)
         let cutoffSec = Int64(cutoffDate.timeIntervalSince1970)
 
-        var bucketsByProvider: [AIProviderID: [String: AIUsageDailyBucket]] = [:]
-        for p in providers {
-            bucketsByProvider[p] = [:]
+        let scanProviders: [AIProviderID] = {
+            guard exportLocal else { return providers }
+            var seen = Set(providers)
+            var list = providers
+            for p: AIProviderID in [.claude, .codex, .antigravity, .copilot, .opencode] where seen.insert(p).inserted {
+                list.append(p)
+            }
+            return list
+        }()
+
+        var localUTCHours: [AIProviderID: [String: AIUsageDailyBucket]] = [:]
+        let retainSet = Set(scanProviders)
+        for p in scanProviders {
+            localUTCHours[p] = [:]
         }
 
         // 1. OpenCode DB (covers multiple providers via providerID)
         let openCodeBuckets = scanOpenCodeDB(
             homePath: realUserHomePath,
             cutoffSec: cutoffSec,
-            validKeys: validKeySet,
-            formatter: formatter
+            validKeys: validUTCHourSet,
+            formatter: utcFormatter
         )
-        for (provider, days) in openCodeBuckets where bucketsByProvider[provider] != nil {
-            for (day, bucket) in days {
-                var existing = bucketsByProvider[provider]?[day] ?? AIUsageDailyBucket()
-                existing.tokens += bucket.tokens
-                existing.cost += bucket.cost
-                existing.requests += bucket.requests
-                bucketsByProvider[provider]?[day] = existing
-            }
+        for (provider, hours) in openCodeBuckets where retainSet.contains(provider) || exportLocal {
+            mergeBuckets(hours, into: &localUTCHours[provider, default: [:]])
         }
 
         // 2. Antigravity local conversation SQLite DBs
-        if providers.contains(.antigravity) {
+        if retainSet.contains(.antigravity) {
             let agBuckets = scanAntigravity30Days(
                 homePath: realUserHomePath,
                 cutoffDate: cutoffDate,
                 cutoffSec: cutoffSec,
-                validKeys: validKeySet,
-                formatter: formatter
+                validKeys: validUTCHourSet,
+                formatter: utcFormatter
             )
-            for (day, bucket) in agBuckets {
-                var existing = bucketsByProvider[.antigravity]?[day] ?? AIUsageDailyBucket()
-                existing.tokens += bucket.tokens
-                existing.cost += bucket.cost
-                existing.requests += bucket.requests
-                bucketsByProvider[.antigravity]?[day] = existing
-            }
+            mergeBuckets(agBuckets, into: &localUTCHours[.antigravity, default: [:]])
         }
 
         // 3. Codex timestamped rollout sessions
-        if providers.contains(.codex) {
+        if retainSet.contains(.codex) {
             let codexBuckets = scanCodex30Days(
                 homePath: realUserHomePath,
                 cutoffDate: cutoffDate,
-                validKeys: validKeySet,
-                formatter: formatter
+                validKeys: validUTCHourSet,
+                formatter: utcFormatter
             )
-            for (day, bucket) in codexBuckets {
-                var existing = bucketsByProvider[.codex]?[day] ?? AIUsageDailyBucket()
-                existing.tokens += bucket.tokens
-                existing.cost += bucket.cost
-                existing.requests += bucket.requests
-                bucketsByProvider[.codex]?[day] = existing
-            }
+            mergeBuckets(codexBuckets, into: &localUTCHours[.codex, default: [:]])
         }
 
         // 4. Claude Code local project JSONL transcripts
-        if providers.contains(.claude) {
+        if retainSet.contains(.claude) {
             let claudeBuckets = scanClaude30Days(
                 homePath: realUserHomePath,
                 cutoffDate: cutoffDate,
-                validKeys: validKeySet,
-                formatter: formatter
+                validKeys: validUTCHourSet,
+                formatter: utcFormatter
             )
-            for (day, bucket) in claudeBuckets {
-                var existing = bucketsByProvider[.claude]?[day] ?? AIUsageDailyBucket()
-                existing.tokens += bucket.tokens
-                existing.cost += bucket.cost
-                existing.requests += bucket.requests
-                bucketsByProvider[.claude]?[day] = existing
-            }
+            mergeBuckets(claudeBuckets, into: &localUTCHours[.claude, default: [:]])
         }
 
         // 5. GitHub Copilot CLI / SDK local session-state JSONL records
-        if providers.contains(.copilot) {
+        if retainSet.contains(.copilot) {
             let copilotBuckets = scanCopilotSessionState30Days(
                 homePath: realUserHomePath,
                 cutoffDate: cutoffDate,
-                validKeys: validKeySet,
-                formatter: formatter
+                validKeys: validUTCHourSet,
+                formatter: utcFormatter
             )
-            for (day, bucket) in copilotBuckets {
-                var existing = bucketsByProvider[.copilot]?[day] ?? AIUsageDailyBucket()
-                existing.tokens += bucket.tokens
-                existing.cost += bucket.cost
-                existing.requests += bucket.requests
-                bucketsByProvider[.copilot]?[day] = existing
-            }
+            mergeBuckets(copilotBuckets, into: &localUTCHours[.copilot, default: [:]])
         }
 
-        // 6. Pi Agent local session JSONL transcripts (DeepSeek, MiMo/Xiaomi, Copilot, Codex, Claude, etc.)
+        // 6. Pi Agent local session JSONL transcripts
         let piBuckets = scanPiSessions30Days(
             homePath: realUserHomePath,
             cutoffDate: cutoffDate,
-            validKeys: validKeySet,
-            formatter: formatter
+            validKeys: validUTCHourSet,
+            formatter: utcFormatter
         )
-        for (provider, days) in piBuckets where bucketsByProvider[provider] != nil {
-            for (day, bucket) in days {
-                var existing = bucketsByProvider[provider]?[day] ?? AIUsageDailyBucket()
-                existing.tokens += bucket.tokens
-                existing.cost += bucket.cost
-                existing.requests += bucket.requests
-                bucketsByProvider[provider]?[day] = existing
+        for (provider, hours) in piBuckets where retainSet.contains(provider) || exportLocal {
+            mergeBuckets(hours, into: &localUTCHours[provider, default: [:]])
+        }
+
+        let dayKeys = recentDayKeys(days: 30, now: now)
+        let validDaySet = Set(dayKeys)
+        let dayFormatter = makeDayFormatter()
+
+        let hourKeys = recentHourKeys(hours: 24, now: now)
+        let validHourSet = Set(hourKeys)
+        let hourFormatter = AIUsageTrendWindow.hourFormatter()
+
+        var combinedUTCHours = localUTCHours
+        var deviceHistories: [AIProviderID: [AIUsageWidgetDeviceHistory]] = [:]
+        var syncedDevices: [AIUsageSyncedDeviceSummary] = []
+        var syncError: String?
+        var ignoredSyncFileCount = 0
+
+        if let localDeviceID, exportLocal || !remoteMachines.isEmpty {
+            let localByRaw = Dictionary(
+                uniqueKeysWithValues: localUTCHours.map { ($0.key.rawValue, $0.value) }
+            )
+            let localSnapshot = AIUsageMultiDeviceSync.makeSnapshot(
+                deviceID: localDeviceID, deviceName: localDeviceName, updatedAt: now,
+                utcHourBucketsByProvider: localByRaw
+            )
+            if exportLocal, !Task.isCancelled {
+                do {
+                    try AIUsageRemoteSnapshotStore.exportLocal(localSnapshot)
+                } catch {
+                    syncError = "Couldn’t export this Mac’s usage: \(error.localizedDescription)"
+                }
             }
+
+            // The hub reads only locally cached bytes here. Exporting above uses only local buckets.
+            let cached = remoteMachines.compactMap { machine -> (Data, String)? in
+                guard machine.isEnabled,
+                      let data = AIUsageRemoteSnapshotStore.cachedPayload(for: machine.id) else { return nil }
+                return (data, machine.displayName)
+            }
+            let peerResult = AIUsageMultiDeviceSync.normalizePeerPayloads(
+                cached.map { $0.0 }, excludingDeviceID: localDeviceID, displayNames: cached.map { $0.1 }
+            )
+            syncedDevices = peerResult.peers
+            ignoredSyncFileCount = peerResult.ignoredFileCount
+            for (rawProvider, hours) in peerResult.bucketsByProviderUTCHour {
+                guard let provider = AIProviderID(rawValue: rawProvider) else { continue }
+                mergeBuckets(hours, into: &combinedUTCHours[provider, default: [:]])
+            }
+            let localSource = AIUsageMultiDeviceSync.DeviceTrendSource(
+                deviceID: localSnapshot.deviceID, displayName: localSnapshot.deviceName,
+                platform: localSnapshot.platform, updatedAt: localSnapshot.updatedAt,
+                utcHoursByProvider: localByRaw
+            )
+            let projected = AIUsageMultiDeviceSync.projectDeviceHistories(
+                local: localSource,
+                peers: AIUsageMultiDeviceSync.selectableTrendPeers(peerResult.trendSources),
+                providerIDs: providers.map(\.rawValue),
+                dayKeys: dayKeys, hourKeys: hourKeys, dayFormatter: dayFormatter, hourFormatter: hourFormatter
+            )
+            for provider in providers {
+                deviceHistories[provider] = projected[provider.rawValue]
+            }
+        } else if exportLocal || !remoteMachines.isEmpty {
+            syncError = "Couldn't determine a stable device ID — set a sync device ID override."
         }
 
         // Keep balance observations separate from USD local estimates, including their currency.
         var ledgerCosts: [AIProviderID: [String: AIUsageLedgerEntry]] = [:]
         var ledgerLegacyCurrencies: [AIProviderID: String] = [:]
-        if case .lastDays = bucket, let url = ledgerFileURL() {
+        if let url = ledgerFileURL() {
             ledgerLock.lock()
             let ledger = loadLedger(from: url)
             ledgerLock.unlock()
-            // The ledger records one observation per day, so an hourly window has no wallet costs
-            // to add; it charts usage logs only.
             for provider in providers {
                 let providerLedger = ledger.providers[provider.rawValue]
                 ledgerCosts[provider] = providerLedger?.daily
-                // Days recorded before the ledger tracked currency can only be attributed when
-                // the provider's own deltas agree on one currency.
                 let recordedCurrencies = Set(providerLedger?.daily.values.flatMap { $0.costs.map(\.currency) } ?? [])
                 if recordedCurrencies.count == 1 {
                     ledgerLegacyCurrencies[provider] = recordedCurrencies.first
@@ -311,11 +338,19 @@ enum AIUsageHistoryCollector {
             }
         }
 
-        var result: [AIProviderID: [AIUsageWidgetDailyPoint]] = [:]
+        var dailyResult: [AIProviderID: [AIUsageWidgetDailyPoint]] = [:]
+        var hourlyResult: [AIProviderID: [AIUsageWidgetDailyPoint]] = [:]
+
         for provider in providers {
-            let map = bucketsByProvider[provider] ?? [:]
-            let points = dayKeys.map { key in
-                let bucket = map[key] ?? AIUsageDailyBucket()
+            let utcMap = combinedUTCHours[provider] ?? [:]
+
+            let dailyMap = AIUsageMultiDeviceSync.projectUTCHourBuckets(
+                utcMap,
+                validKeys: validDaySet,
+                targetFormatter: dayFormatter
+            )
+            let dailyPoints = dayKeys.map { key in
+                let bucket = dailyMap[key] ?? AIUsageDailyBucket()
                 let observation = ledgerCosts[provider]?[key]
                 var costs = observation?.attributedCosts(legacyCurrency: ledgerLegacyCurrencies[provider]) ?? []
                 if bucket.cost > 0 {
@@ -328,13 +363,58 @@ enum AIUsageHistoryCollector {
                     costs: costs
                 )
             }
-            result[provider] = AIUsageCostSeries.select(
-                points,
+            dailyResult[provider] = AIUsageCostSeries.select(
+                dailyPoints,
+                preferredCurrency: snapshots[provider]?.balance?.currency,
+                rates: rates
+            )
+
+            let hourlyMap = AIUsageMultiDeviceSync.projectUTCHourBuckets(
+                utcMap,
+                validKeys: validHourSet,
+                targetFormatter: hourFormatter
+            )
+            let hourlyPoints = hourKeys.map { key in
+                let bucket = hourlyMap[key] ?? AIUsageDailyBucket()
+                var costs: [AIUsageCost] = []
+                if bucket.cost > 0 {
+                    costs.append(AIUsageCost(amount: bucket.cost, currency: "USD", source: .localEstimate))
+                }
+                return AIUsageWidgetDailyPoint(
+                    dayKey: key,
+                    tokens: bucket.tokens,
+                    requests: bucket.requests,
+                    costs: costs
+                )
+            }
+            hourlyResult[provider] = AIUsageCostSeries.select(
+                hourlyPoints,
                 preferredCurrency: snapshots[provider]?.balance?.currency,
                 rates: rates
             )
         }
-        return result
+
+        return AIUsageHistoryCollectionResult(
+            daily: dailyResult,
+            hourly: hourlyResult,
+            deviceHistories: deviceHistories,
+            syncedDevices: syncedDevices,
+            syncError: syncError,
+            ignoredSyncFileCount: ignoredSyncFileCount
+        )
+    }
+
+    nonisolated private static func mergeBuckets(
+        _ source: [String: AIUsageDailyBucket],
+        into destination: inout [String: AIUsageDailyBucket]
+    ) {
+        for (key, bucket) in source {
+            var existing = destination[key] ?? AIUsageDailyBucket()
+            existing.tokens = AIUsageMultiDeviceSync.saturatingAdd(existing.tokens, bucket.tokens)
+            existing.cost = AIUsageMultiDeviceSync.saturatingCost(existing.cost, bucket.cost)
+            existing.requests = AIUsageMultiDeviceSync.saturatingAdd(existing.requests, bucket.requests)
+            destination[key] = existing
+        }
     }
 
     // MARK: - OpenCode SQLite Scanner
@@ -442,10 +522,13 @@ enum AIUsageHistoryCollector {
         let fm = FileManager.default
         let dirs = [
             "\(homePath)/.gemini/antigravity/conversations",
+            "\(homePath)/.gemini/antigravity-cli/conversations",
+            "\(homePath)/.gemini/antigravity-acp/conversations",
             "\(homePath)/Library/Developer/Xcode/CodingAssistant/antigravity/antigravity-acp/conversations"
         ]
 
         var byDay: [String: AIUsageDailyBucket] = [:]
+        var seenFiles = Set<String>()
 
         for dirPath in dirs {
             var isDir: ObjCBool = false
@@ -457,6 +540,9 @@ enum AIUsageHistoryCollector {
             ) else { continue }
 
             for fileURL in files where fileURL.pathExtension == "db" {
+                let canonicalPath = fileURL.resolvingSymlinksInPath().path
+                guard seenFiles.insert(canonicalPath).inserted else { continue }
+
                 if let vals = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]),
                    let mtime = vals.contentModificationDate,
                    mtime < cutoffDate
@@ -621,6 +707,16 @@ enum AIUsageHistoryCollector {
 
     // MARK: - OpenAI Codex 30-Day Scanner
 
+    nonisolated private static func expandUserPath(_ raw: String, homePath: String) -> String {
+        if raw == "~" {
+            return homePath
+        }
+        if raw.hasPrefix("~/") {
+            return homePath + "/" + raw.dropFirst(2)
+        }
+        return raw
+    }
+
     nonisolated private static func scanCodex30Days(
         homePath: String,
         cutoffDate: Date,
@@ -628,32 +724,45 @@ enum AIUsageHistoryCollector {
         formatter: DateFormatter
     ) -> [String: AIUsageDailyBucket] {
         var byDay: [String: AIUsageDailyBucket] = [:]
+        var roots: [String] = []
+        if let codexHome = ProcessInfo.processInfo.environment["CODEX_HOME"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !codexHome.isEmpty
+        {
+            roots.append(expandUserPath(codexHome, homePath: homePath))
+        }
+        roots.append("\(homePath)/.codex")
 
         // Thread-level SQLite counters have no daily allocation: attributing an entire
         // session to updated_at invents daily usage and can double-count cross-day rollouts.
         // Only timestamped rollout increments can contribute to the daily chart.
-        let sessionsRoot = URL(fileURLWithPath: "\(homePath)/.codex/sessions")
         let fm = FileManager.default
-        guard let enumerator = fm.enumerator(
-            at: sessionsRoot,
-            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else { return [:] }
+        var seenRoots = Set<String>()
+        var seenFiles = Set<String>()
 
-        for case let fileURL as URL in enumerator {
-            guard fileURL.pathExtension == "jsonl" else { continue }
-            if let modified = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-               modified < cutoffDate {
-                continue
-            }
-            guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
-            let fileBuckets = CodexUsageLogParser.dailyBuckets(in: text, validKeys: validKeys, formatter: formatter)
-            for (day, bucket) in fileBuckets {
-                var existing = byDay[day] ?? AIUsageDailyBucket()
-                existing.tokens += bucket.tokens
-                existing.cost += bucket.cost
-                existing.requests += bucket.requests
-                byDay[day] = existing
+        for rootPath in roots {
+            let sessionsRoot = URL(fileURLWithPath: "\(rootPath)/sessions")
+            let canonicalRoot = sessionsRoot.resolvingSymlinksInPath().path
+            guard seenRoots.insert(canonicalRoot).inserted,
+                  fm.fileExists(atPath: sessionsRoot.path),
+                  let enumerator = fm.enumerator(
+                      at: sessionsRoot,
+                      includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+                      options: [.skipsHiddenFiles]
+                  )
+            else { continue }
+
+            for case let fileURL as URL in enumerator {
+                guard fileURL.pathExtension == "jsonl" else { continue }
+                let canonicalFile = fileURL.resolvingSymlinksInPath().path
+                guard seenFiles.insert(canonicalFile).inserted else { continue }
+                if let modified = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                   modified < cutoffDate {
+                    continue
+                }
+                guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
+                let fileBuckets = CodexUsageLogParser.dailyBuckets(in: text, validKeys: validKeys, formatter: formatter)
+                mergeBuckets(fileBuckets, into: &byDay)
             }
         }
 
@@ -668,74 +777,59 @@ enum AIUsageHistoryCollector {
         validKeys: Set<String>,
         formatter: DateFormatter
     ) -> [String: AIUsageDailyBucket] {
-        let projectsRoot = URL(fileURLWithPath: "\(homePath)/.claude/projects")
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: projectsRoot.path) else { return [:] }
-
-        var byDay: [String: AIUsageDailyBucket] = [:]
-        let isoWithFrac = ISO8601DateFormatter()
-        isoWithFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let isoPlain = ISO8601DateFormatter()
-        isoPlain.formatOptions = [.withInternetDateTime]
-
-        guard let enumerator = fm.enumerator(
-            at: projectsRoot,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else { return [:] }
-
-        for case let fileURL as URL in enumerator {
-            guard fileURL.pathExtension == "jsonl" else { continue }
-            if let vals = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]),
-               let mtime = vals.contentModificationDate,
-               mtime < cutoffDate
-            {
-                continue
+        var projectRoots: [URL] = []
+        if let rawConfigDir = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawConfigDir.isEmpty
+        {
+            let parts = rawConfigDir.split(whereSeparator: { $0 == "," || $0 == ":" })
+            for part in parts {
+                let trimmed = String(part).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                let expanded = expandUserPath(trimmed, homePath: homePath)
+                let baseURL = URL(fileURLWithPath: expanded)
+                if baseURL.lastPathComponent == "projects" {
+                    projectRoots.append(baseURL)
+                } else {
+                    projectRoots.append(baseURL.appendingPathComponent("projects", isDirectory: true))
+                }
             }
+        }
+        projectRoots.append(URL(fileURLWithPath: "\(homePath)/.claude/projects"))
+        projectRoots.append(URL(fileURLWithPath: "\(homePath)/.config/claude/projects"))
 
-            guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
-            for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-                guard line.contains("\"usage\""),
-                      let data = line.data(using: .utf8),
-                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                else { continue }
+        let fm = FileManager.default
+        var accumulator = ClaudeUsageLogAccumulator()
+        var seenRoots = Set<String>()
+        var seenFiles = Set<String>()
 
-                let msg = obj["message"] as? [String: Any]
-                guard let usage = (msg?["usage"] as? [String: Any]) ?? (obj["usage"] as? [String: Any]) else {
+        for projectsRoot in projectRoots {
+            let canonicalRoot = projectsRoot.resolvingSymlinksInPath().path
+            guard seenRoots.insert(canonicalRoot).inserted,
+                  fm.fileExists(atPath: projectsRoot.path),
+                  let enumerator = fm.enumerator(
+                      at: projectsRoot,
+                      includingPropertiesForKeys: [.contentModificationDateKey],
+                      options: [.skipsHiddenFiles]
+                  )
+            else { continue }
+
+            for case let fileURL as URL in enumerator {
+                guard fileURL.pathExtension == "jsonl" else { continue }
+                let canonicalFile = fileURL.resolvingSymlinksInPath().path
+                guard seenFiles.insert(canonicalFile).inserted else { continue }
+
+                let mtime = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                if let mtime, mtime < cutoffDate {
                     continue
                 }
 
-                let inT = int64Val(usage["input_tokens"])
-                let outT = int64Val(usage["output_tokens"])
-                let cacheRead = int64Val(usage["cache_read_input_tokens"])
-                let cacheCreate = int64Val(usage["cache_creation_input_tokens"])
-                let total = inT + outT + cacheRead + cacheCreate
-                guard total > 0 else { continue }
-
-                let tsDate: Date? = {
-                    if let tsStr = obj["timestamp"] as? String {
-                        return isoWithFrac.date(from: tsStr) ?? isoPlain.date(from: tsStr)
-                    }
-                    return (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-                }()
-                guard let tsDate else { continue }
-                let dayKey = formatter.string(from: tsDate)
-                guard validKeys.contains(dayKey) else { continue }
-
-                var b = byDay[dayKey] ?? AIUsageDailyBucket()
-                b.tokens += total
-                b.requests += 1
-                b.cost += estimateBlendedCostUSD(
-                    uncachedInput: inT,
-                    cachedInput: cacheRead,
-                    cacheWrite: cacheCreate,
-                    output: outT
-                )
-                byDay[dayKey] = b
+                guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
+                accumulator.ingest(text: text, fallbackDate: mtime)
             }
         }
 
-        return byDay
+        return accumulator.buckets(validKeys: validKeys, formatter: formatter)
     }
 
     // MARK: - GitHub Copilot CLI / SDK 30-Day JSONL Scanner

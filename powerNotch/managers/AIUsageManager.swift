@@ -7,6 +7,8 @@
 //
 
 import Combine
+import CryptoKit
+import IOKit
 import Darwin
 import Defaults
 import Foundation
@@ -22,6 +24,9 @@ final class AIUsageManager: ObservableObject {
     @Published private(set) var refreshingProviders: Set<AIProviderID> = []
     @Published private(set) var lastGlobalRefresh: Date?
     @Published var providerConfigs: [AIProviderID: AIProviderConfig] = [:]
+    @Published private(set) var syncedDevices: [AIUsageSyncedDeviceSummary] = []
+    @Published private(set) var ignoredSyncFileCount = 0
+    @Published private(set) var lastSyncError: String?
 
     // GitHub Copilot Device Flow state
     @Published var copilotDeviceUserCode: String?
@@ -34,8 +39,10 @@ final class AIUsageManager: ObservableObject {
     private var refreshTimerTask: Task<Void, Never>?
     private var historyCollectionTask: Task<Void, Never>?
     private var cachedDailyHistories: [AIProviderID: [AIUsageWidgetDailyPoint]] = [:]
+    private var cachedDeviceHistories: [AIProviderID: [AIUsageWidgetDeviceHistory]] = [:]
     private var cachedHourlyHistories: [AIProviderID: [AIUsageWidgetDailyPoint]] = [:]
     private var lastHistoryCollectionAt: Date?
+    private var exportConfigurationError: String?
     /// USD-pivot rates for the 30-day chart, refreshed at most once a week and cached so a
     /// mixed-currency history still charts offline.
     private var currencyRates: AIUsageCurrencyRates = .fallback
@@ -65,6 +72,14 @@ final class AIUsageManager: ObservableObject {
         loadProviderConfigs()
         loadCachedSnapshots()
         loadCurrencyRates()
+        if UserDefaults.standard.object(forKey: "aiUsageSyncDeviceID") != nil {
+            UserDefaults.standard.removeObject(forKey: "aiUsageSyncDeviceID")
+        }
+        configureRemoteExport()
+        let remote = AIUsageRemoteCoordinator.shared
+        remote.localDeviceID = { [weak self] in self?.resolvedLocalSyncDeviceID() }
+        remote.onCacheChange = { [weak self] in self?.refresh30DayHistoriesAndSync(force: true) }
+        remote.start()
         observeSettingsChanges()
         observeWidgetRefreshRequests()
         schedulePeriodicRefresh()
@@ -287,14 +302,53 @@ final class AIUsageManager: ObservableObject {
             snapshots: snapshots,
             dailyHistories: cachedDailyHistories,
             hourlyHistories: cachedHourlyHistories,
+            deviceHistories: cachedDeviceHistories,
             showRemainingPercent: Defaults[.aiUsageShowRemainingPercent],
             hideAccountEmails: Defaults[.aiUsageHideAccountEmails]
         )
     }
 
+    var localSyncDeviceName: String {
+        let localized = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !localized.isEmpty {
+            return localized
+        }
+        return ProcessInfo.processInfo.hostName
+    }
+
+    func resolvedLocalSyncDeviceID() -> String? {
+        AIUsageMultiDeviceSync.resolvedDeviceID(
+            override: Defaults[.aiUsageSyncDeviceIDOverride],
+            hardwareDeviceID: Self.hardwareSyncDeviceID
+        )
+    }
+
+    /// Hash-only identity survives hostname changes and copied Defaults on another Mac.
+    private static let hardwareSyncDeviceID: String? = {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+        defer { if service != 0 { IOObjectRelease(service) } }
+        let uuid = service != 0
+            ? IORegistryEntryCreateCFProperty(service, "IOPlatformUUID" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String
+            : nil
+        guard let identity = uuid?.trimmingCharacters(in: .whitespacesAndNewlines), !identity.isEmpty else { return nil }
+        let digest = SHA256.hash(data: Data(identity.lowercased().utf8))
+        return "mac-" + digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }()
+
+    private func configureRemoteExport() {
+        do {
+            try AIUsageRemoteSnapshotStore.configureExport(enabled: Defaults[.aiUsageAllowRemotePull])
+            exportConfigurationError = nil
+        } catch {
+            exportConfigurationError = "Couldn’t remove this Mac’s usage export: \(error.localizedDescription)"
+            lastSyncError = exportConfigurationError
+        }
+    }
+
     func refresh30DayHistoriesAndSync(force: Bool = false) {
         let activeProviders = enabledProviders
-        guard !activeProviders.isEmpty else { return }
+        let exportLocal = Defaults[.aiUsageAllowRemotePull]
+        guard !activeProviders.isEmpty || exportLocal else { return }
 
         if !force,
            let lastRun = lastHistoryCollectionAt,
@@ -307,28 +361,37 @@ final class AIUsageManager: ObservableObject {
         let snapshotsCopy = snapshots
         let homePath = Self.realUserHomePath
         let ratesCopy = currencyRates
+        let localDeviceID = resolvedLocalSyncDeviceID()
+        let localDeviceName = localSyncDeviceName
+        let remote = AIUsageRemoteCoordinator.shared
+        let remoteMachines = remote.machines.filter {
+            $0.isEnabled && (localDeviceID == nil || remote.statuses[$0.id]?.reportedDeviceID != localDeviceID)
+        }
+        let syncConfigurationError = exportConfigurationError
 
         historyCollectionTask?.cancel()
         let requestID = UUID()
         historyRequestID = requestID
         historyCollectionTask = Task.detached(priority: .utility) { [weak self] in
-            let histories = AIUsageHistoryCollector.collect30DayHistories(
+            let bundle = AIUsageHistoryCollector.collectHistoriesBundle(
                 for: activeProviders,
                 snapshots: snapshotsCopy,
                 realUserHomePath: homePath,
-                rates: ratesCopy
-            )
-            let hourlyHistories = AIUsageHistoryCollector.collect24HourHistories(
-                for: activeProviders,
-                snapshots: snapshotsCopy,
-                realUserHomePath: homePath,
-                rates: ratesCopy
+                rates: ratesCopy,
+                localDeviceID: localDeviceID,
+                localDeviceName: localDeviceName,
+                remoteMachines: remoteMachines,
+                exportLocal: exportLocal
             )
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard let self, self.historyRequestID == requestID else { return }
-                self.cachedDailyHistories = histories
-                self.cachedHourlyHistories = hourlyHistories
+                self.cachedDailyHistories = bundle.daily
+                self.cachedHourlyHistories = bundle.hourly
+                self.cachedDeviceHistories = bundle.deviceHistories
+                self.syncedDevices = bundle.syncedDevices
+                self.lastSyncError = bundle.syncError ?? syncConfigurationError
+                self.ignoredSyncFileCount = bundle.ignoredSyncFileCount
                 self.lastHistoryCollectionAt = Date()
                 self.syncWidgetSnapshot()
             }
@@ -379,6 +442,19 @@ final class AIUsageManager: ObservableObject {
                 self?.refresh30DayHistoriesAndSync(force: false)
             }
             .store(in: &cancellables)
+
+        Defaults.publisher(.aiUsageAllowRemotePull, options: [])
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.configureRemoteExport()
+                self?.refresh30DayHistoriesAndSync(force: true)
+            }
+            .store(in: &cancellables)
+
+        Defaults.publisher(.aiUsageSyncDeviceIDOverride, options: [])
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refresh30DayHistoriesAndSync(force: true) }
+            .store(in: &cancellables)
     }
 
     private func schedulePeriodicRefresh() {
@@ -422,6 +498,7 @@ final class AIUsageManager: ObservableObject {
             return Self.resolveCodexAccessToken() != nil
         case .claude:
             return Self.resolveClaudeCredential(allowKeychain: false) != nil
+                || AIUsageKeychainStore.externalGenericPasswordExists(service: "Claude Code-credentials")
         case .antigravity:
             return Self.hasLocalAntigravityInstallation()
         case .copilot:
@@ -943,13 +1020,17 @@ extension AIUsageManager {
 
     // MARK: 2. Anthropic Claude (Claude Code OAuth + Admin API)
 
-    nonisolated static func resolveClaudeCredential(allowKeychain: Bool) -> (token: String, source: String, plan: String?)? {
+    nonisolated private static let credentialCaches: [AIProviderID: AIUsageCredentialCache] = [
+        .claude: AIUsageCredentialCache()
+    ]
+
+    nonisolated static func resolveClaudeCredential(allowKeychain: Bool) -> AIUsageCredential? {
         if let manual = AIUsageKeychainStore.readSecret(for: .claude) {
             let source = manual.hasPrefix("sk-ant-admin") ? "admin-api" : "oauth"
-            return (manual, source, nil)
+            return AIUsageCredential(token: manual, source: source, plan: nil, expiresAt: nil)
         }
         if let envAdmin = ProcessInfo.processInfo.environment["ANTHROPIC_ADMIN_KEY"], !envAdmin.isEmpty {
-            return (envAdmin, "admin-api", "Admin")
+            return AIUsageCredential(token: envAdmin, source: "admin-api", plan: "Admin", expiresAt: nil)
         }
 
         let home = Self.realUserHomePath
@@ -964,34 +1045,31 @@ extension AIUsageManager {
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             else { continue }
 
-            if let oauth = json["claudeAiOauth"] as? [String: Any],
-               let accessToken = oauth["accessToken"] as? String,
-               !accessToken.isEmpty
-            {
-                let tier = (oauth["subscriptionType"] as? String) ?? (oauth["rateLimitTier"] as? String)
-                return (accessToken, "claude-oauth", tier?.capitalized)
+            if let credential = AIUsageCredential.parseClaudeCodeOAuth(data) {
+                credentialCaches[.claude]?.store(credential)
+                return credential
             }
             if let anthropic = json["anthropic"] as? [String: Any],
                let accessToken = (anthropic["access"] as? String) ?? (anthropic["access_token"] as? String),
                !accessToken.isEmpty
             {
-                return (accessToken, "opencode-oauth", nil)
+                return AIUsageCredential(token: accessToken, source: "opencode-oauth", plan: nil, expiresAt: nil)
             }
         }
 
         if let dbKey = resolveOpenCodeDBCredential(integrationIDs: ["anthropic", "claude"]) {
-            return (dbKey, "opencode-db", nil)
+            return AIUsageCredential(token: dbKey, source: "opencode-db", plan: nil, expiresAt: nil)
         }
 
+        if !allowKeychain, let cached = credentialCaches[.claude]?.credential() { return cached }
+        // External data reads require an opted-in, user-initiated Refresh. Background uses cache only.
+        // The suppression spike returned errSecParam (-50): its query shape was rejected,
+        // so suppression against Claude Code's legacy login-Keychain ACL remains unverified.
         if allowKeychain,
-           let kcData = AIUsageKeychainStore.readExternalGenericPassword(service: "Claude Code-credentials"),
-           let json = try? JSONSerialization.jsonObject(with: kcData) as? [String: Any],
-           let oauth = json["claudeAiOauth"] as? [String: Any],
-           let accessToken = oauth["accessToken"] as? String,
-           !accessToken.isEmpty
-        {
-            let tier = (oauth["subscriptionType"] as? String) ?? (oauth["rateLimitTier"] as? String)
-            return (accessToken, "keychain-oauth", tier?.capitalized)
+           let data = AIUsageKeychainStore.readExternalGenericPassword(service: "Claude Code-credentials"),
+           let credential = AIUsageCredential.parseClaudeCodeOAuth(data, source: "keychain-oauth") {
+            credentialCaches[.claude]?.store(credential)
+            return credential
         }
 
         return nil
@@ -1010,9 +1088,20 @@ extension AIUsageManager {
                 windows: [],
                 balance: nil,
                 statusNote: nil,
-                errorMessage: "No Claude credentials (~/.claude/.credentials.json or token)",
+                errorMessage: credentialCaches[.claude]?.hasExpiredCredential() == true
+                    ? "Claude Code login expired — run `claude` once to refresh it, then press Refresh."
+                    : AIUsageKeychainStore.externalGenericPasswordExists(service: "Claude Code-credentials")
+                    ? (Defaults[.aiUsageAllowExternalKeychain]
+                        ? "Press Refresh to read the Claude Code login from the macOS Keychain."
+                        : "Claude Code stores its login in the macOS Keychain. Enable “Allow reading external CLI Keychain items” below, press Refresh and choose “Always Allow”.")
+                    : "No Claude credentials (~/.claude/.credentials.json or token)",
                 updatedAt: Date()
             )
+        }
+
+        guard !cred.isExpired else {
+            credentialCaches[.claude]?.invalidate(preservingExpiry: true)
+            return errorSnapshot(.claude, source: cred.source, message: "Claude Code login expired — run `claude` once to refresh it, then press Refresh.")
         }
 
         // OAuth Subscription Quota Endpoint used by Claude Code, OpenCode (#9545), and CodexBar
@@ -1031,6 +1120,9 @@ extension AIUsageManager {
                 return errorSnapshot(.claude, source: cred.source, message: "No HTTP response")
             }
             guard (200..<300).contains(http.statusCode) else {
+                if http.statusCode == 401 || http.statusCode == 403 {
+                    credentialCaches[.claude]?.invalidate()
+                }
                 return errorSnapshot(.claude, source: cred.source, message: "HTTP \(http.statusCode) (refresh Claude Code session)")
             }
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {

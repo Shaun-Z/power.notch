@@ -8,16 +8,39 @@ enum CodexUsageLogParser {
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let plain = ISO8601DateFormatter()
         var previousTotal: Int64 = 0
+        var currentModel: String?
         var buckets: [String: AIUsageDailyBucket] = [:]
 
         for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-            guard line.contains("token_count"),
+            let hasTokenCount = line.contains("token_count")
+            let hasModelContext = line.contains("turn_context") || line.contains("\"model\"")
+            guard hasTokenCount || hasModelContext,
                   let data = line.data(using: .utf8),
-                  let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let payload = event["payload"] as? [String: Any],
-                  payload["type"] as? String == "token_count",
+                  let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else { continue }
+
+            let payload = event["payload"] as? [String: Any]
+            let eventType = event["type"] as? String
+            let payloadType = payload?["type"] as? String
+
+            if eventType == "turn_context" || payloadType == "turn_context" {
+                let candidateModel = nonEmptyModel(payload?["model"])
+                    ?? nonEmptyModel((payload?["info"] as? [String: Any])?["model"])
+                    ?? nonEmptyModel(event["model"])
+                if let candidateModel {
+                    currentModel = candidateModel
+                }
+            }
+
+            guard hasTokenCount,
+                  let payload,
+                  payloadType == "token_count",
                   let info = payload["info"] as? [String: Any]
             else { continue }
+
+            if let eventModel = nonEmptyModel(info["model"]) ?? nonEmptyModel(payload["model"]) {
+                currentModel = eventModel
+            }
 
             let last = info["last_token_usage"] as? [String: Any]
             let input = count(last?["input_tokens"])
@@ -46,7 +69,12 @@ enum CodexUsageLogParser {
             bucket.requests += 1
             if lastTokens > 0 {
                 // Reasoning output is a subset of output_tokens, not an extra charge.
-                let estimate = (Double(input - cached) * 3 + Double(cached) * 0.30 + Double(output) * 15) / 1_000_000
+                let estimate = AIUsageModelPricing.estimateUSD(
+                    model: currentModel,
+                    uncachedInput: input - cached,
+                    cachedInput: cached,
+                    output: output
+                )
                 bucket.cost += estimate * Double(delta) / Double(lastTokens)
             } else {
                 bucket.cost += Double(delta) / 1_000_000 * 1.60
@@ -54,6 +82,12 @@ enum CodexUsageLogParser {
             buckets[day] = bucket
         }
         return buckets
+    }
+
+    private static func nonEmptyModel(_ raw: Any?) -> String? {
+        guard let str = raw as? String else { return nil }
+        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     private static func count(_ value: Any?) -> Int64 {

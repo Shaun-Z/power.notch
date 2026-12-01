@@ -2030,6 +2030,9 @@
         }
       }
     },
+    "Add Remote Machine…" : {
+
+    },
     "Additional features" : {
       "localizations" : {
         "ar" : {
@@ -2441,6 +2444,9 @@
           }
         }
       }
+    },
+    "Allow other Macs to pull this Mac’s usage" : {
+
     },
     "Allow reading external CLI Keychain items (Claude Code)" : {
 
@@ -5789,6 +5795,9 @@
     "Configure…" : {
 
     },
+    "Connecting…" : {
+
+    },
     "Continue" : {
       "localizations" : {
         "ar" : {
@@ -5888,6 +5897,9 @@
           }
         }
       }
+    },
+    "Copy" : {
+
     },
     "Copy & Open GitHub" : {
 
@@ -6091,6 +6103,9 @@
           }
         }
       }
+    },
+    "Couldn’t replace the previous machine’s cached snapshot." : {
+
     },
     "Currently selected: %@" : {
       "localizations" : {
@@ -7110,7 +7125,13 @@
         }
       }
     },
+    "Detected peers" : {
+
+    },
     "Developer options" : {
+
+    },
+    "Device ID: %@" : {
 
     },
     "Disable" : {
@@ -7316,6 +7337,9 @@
       }
     },
     "Display & Refresh" : {
+
+    },
+    "Display name" : {
 
     },
     "Displays" : {
@@ -8030,6 +8054,9 @@
           }
         }
       }
+    },
+    "Edit…" : {
+
     },
     "Enable blur effect behind album art" : {
       "extractionState" : "stale",
@@ -8837,6 +8864,9 @@
         }
       }
     },
+    "Enabled" : {
+
+    },
     "Endpoint / Region" : {
 
     },
@@ -9039,6 +9069,9 @@
           }
         }
       }
+    },
+    "Enter an SSH alias or host without spaces or options." : {
+
     },
     "Every 1 minute" : {
 
@@ -11568,6 +11601,9 @@
         }
       }
     },
+    "Ignored %lld invalid or unsupported peer snapshots." : {
+
+    },
     "In progress" : {
       "localizations" : {
         "ar" : {
@@ -11871,6 +11907,9 @@
           }
         }
       }
+    },
+    "Last pull: %@" : {
+
     },
     "Layout Preview" : {
       "localizations" : {
@@ -12385,6 +12424,9 @@
       }
     },
     "Main" : {
+
+    },
+    "Makes this Mac’s aggregate usage available to SSH clients that can sign in as this user." : {
 
     },
     "Manual only" : {
@@ -14000,6 +14042,9 @@
 
     },
     "More transparent" : {
+
+    },
+    "Multi-Machine Trends" : {
 
     },
     "Music Source" : {
@@ -16643,6 +16688,9 @@
     "Providers & Credentials" : {
 
     },
+    "Pull Now" : {
+
+    },
     "Quick Share" : {
       "localizations" : {
         "ar" : {
@@ -17454,6 +17502,12 @@
           }
         }
       }
+    },
+    "Remote Machine" : {
+
+    },
+    "Remove" : {
+
     },
     "Remove from shelf after dragging" : {
       "localizations" : {
@@ -20899,6 +20953,9 @@
         }
       }
     },
+    "SSH target (alias or user@host)" : {
+
+    },
     "Stopped" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -21300,6 +21357,12 @@
           }
         }
       }
+    },
+    "Test Connection" : {
+
+    },
+    "This Mac’s device ID" : {
+
     },
     "Time to Full Charge: %lld min" : {
       "localizations" : {
@@ -21806,6 +21869,9 @@
           }
         }
       }
+    },
+    "Unavailable" : {
+
     },
     "Uninstall" : {
       "extractionState" : "stale",

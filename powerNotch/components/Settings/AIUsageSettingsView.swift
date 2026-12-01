@@ -11,6 +11,7 @@ import SwiftUI
 
 struct AIUsageSettingsView: View {
     @ObservedObject private var usageManager = AIUsageManager.shared
+    @ObservedObject private var remote = AIUsageRemoteCoordinator.shared
 
     @Default(.enableAIUsageNotchTab) private var enableAIUsageNotchTab
     @Default(.aiUsageRefreshInterval) private var aiUsageRefreshInterval
@@ -20,6 +21,7 @@ struct AIUsageSettingsView: View {
     @Default(.aiUsageEnabledProviders) private var enabledProvidersRaw
 
     @State private var expandedProvider: AIProviderID?
+    @State private var editingMachine: AIUsageRemoteMachine?
 
     var body: some View {
         Form {
@@ -63,6 +65,9 @@ struct AIUsageSettingsView: View {
             } header: {
                 Text("Display & Refresh")
             }
+
+            // MARK: - Multi-Machine Trends
+            multiMachineTrendsSection
 
             // MARK: - Live Usage Overview
             Section {
@@ -184,6 +189,170 @@ struct AIUsageSettingsView: View {
                 }
             }
         }
+    }
+
+    private var multiMachineTrendsSection: some View {
+        Section {
+            Defaults.Toggle(key: .aiUsageAllowRemotePull) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Allow other Macs to pull this Mac’s usage")
+                    Text("Makes this Mac’s aggregate usage available to SSH clients that can sign in as this user.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack {
+                Text("This Mac’s device ID")
+                Spacer()
+                if let deviceID = usageManager.resolvedLocalSyncDeviceID() {
+                    Text(deviceID)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(deviceID, forType: .string)
+                    }
+                    .controlSize(.small)
+                } else {
+                    Text("Unavailable").foregroundStyle(.secondary)
+                }
+            }
+
+            ForEach(remote.machines) { machine in
+                remoteMachineRow(machine)
+            }
+
+            Button("Add Remote Machine…", systemImage: "plus") {
+                editingMachine = AIUsageRemoteMachine(displayName: "", sshTarget: "")
+            }
+
+            if let syncError = usageManager.lastSyncError {
+                Label(syncError, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+            if usageManager.ignoredSyncFileCount > 0 {
+                Text("Ignored \(usageManager.ignoredSyncFileCount) invalid or unsupported peer snapshots.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+
+            if !usageManager.syncedDevices.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Detected peers").font(.subheadline)
+                    ForEach(usageManager.syncedDevices) { peer in
+                        HStack(spacing: 8) {
+                            Text(peer.deviceName).fontWeight(.medium)
+                            Text(peer.platform).foregroundStyle(.secondary)
+                            Spacer()
+                            Text(peer.updatedAt, format: .relative(presentation: .named))
+                                .foregroundStyle(.secondary)
+                        }
+                        .font(.caption)
+                    }
+                }
+            }
+        } header: {
+            Text("Multi-Machine Trends")
+        }
+        .sheet(item: $editingMachine) { machine in
+            AIUsageRemoteMachineEditor(machine: machine, save: remote.save)
+        }
+    }
+
+    private func remoteMachineRow(_ machine: AIUsageRemoteMachine) -> some View {
+        let status = remote.statuses[machine.id]
+        let busy = remote.busyIDs.contains(machine.id)
+        return VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: Binding(
+                get: { machine.isEnabled },
+                set: { enabled in
+                    var updated = machine
+                    updated.isEnabled = enabled
+                    remote.save(updated)
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(machine.displayName.isEmpty ? machine.sshTarget : machine.displayName)
+                        .font(.subheadline.weight(.medium))
+                    Text(machine.sshTarget)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if busy {
+                Text("Connecting…").font(.caption).foregroundStyle(.secondary)
+            } else if let error = status?.lastError {
+                Text(error).font(.caption).foregroundStyle(.orange)
+            } else if let message = status?.connectionMessage {
+                Text(message).font(.caption).foregroundStyle(.secondary)
+            }
+            if let success = status?.lastSuccess {
+                Text("Last pull: \(success.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let deviceID = status?.reportedDeviceID {
+                Text("Device ID: \(deviceID)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+
+            HStack {
+                Button("Test Connection") { remote.testConnection(machine.id) }
+                    .disabled(busy)
+                Button("Pull Now") { remote.pullNow(machine.id) }
+                    .disabled(busy || !machine.isEnabled)
+                Button("Edit…") { editingMachine = machine }
+                Button("Remove", role: .destructive) { remote.remove(machine.id) }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct AIUsageRemoteMachineEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var machine: AIUsageRemoteMachine
+    let save: (AIUsageRemoteMachine) -> Bool
+    @State private var saveFailed = false
+
+    private var validTarget: Bool { AIUsageSSH.isValidTarget(machine.sshTarget) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Remote Machine").font(.headline)
+            TextField("Display name", text: $machine.displayName)
+            TextField("SSH target (alias or user@host)", text: $machine.sshTarget)
+                .font(.system(.body, design: .monospaced))
+            if !machine.sshTarget.isEmpty && !validTarget {
+                Text("Enter an SSH alias or host without spaces or options.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+            if saveFailed {
+                Text("Couldn’t replace the previous machine’s cached snapshot.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+            Toggle("Enabled", isOn: $machine.isEnabled)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    if save(machine) { dismiss() } else { saveFailed = true }
+                }
+                .disabled(!validTarget)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding()
+        .frame(width: 360)
     }
 }
 
