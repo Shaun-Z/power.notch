@@ -53,36 +53,78 @@ enum AIUsageSSH {
 
     enum Failure: Error, Equatable { case timedOut, outputTooLarge }
 
-    /// Only fixed messages leave the classifier. Remote output can contain private data.
-    static func failureMessage(
-        target: String, exitCode: Int32?, stderr: String, failure: Failure? = nil
-    ) -> String {
+    enum FailureCategory: String, Sendable {
+        case hostKeyUnknown, hostKeyChanged, authDenied, connection, remotePythonMissing
+        case exportMissing, tailscaleCheck, outputTooLarge, timedOut, generic
+    }
+
+    static func classify(exitCode: Int32?, stderr: String, failure: Failure? = nil) -> FailureCategory {
         switch failure {
-        case .timedOut: return "The SSH pull timed out after 120 seconds."
-        case .outputTooLarge: return "The remote usage snapshot is too large (limit: 10 MB)."
+        case .timedOut: return .timedOut
+        case .outputTooLarge: return .outputTooLarge
         case nil: break
         }
-        if exitCode == 66 { return "Enable ‘Allow other Macs to pull’ in PowerNotch on that Mac." }
-        if exitCode == 69 { return "The remote Linux machine needs python3." }
+        if exitCode == 66 { return .exportMissing }
+        if exitCode == 69 { return .remotePythonMissing }
 
         let error = stderr.lowercased()
         if error.contains("remote host identification has changed") || error.contains("host key has changed") {
-            return "The SSH host key changed. Verify the host’s identity before reconnecting."
+            return .hostKeyChanged
         }
         if error.contains("host key verification failed") || error.contains("no ") && error.contains("host key is known") {
-            return "Run `ssh \(target)` once in Terminal to verify the host key."
+            return .hostKeyUnknown
         }
         if error.contains("tailscale") && (error.contains("check mode") || error.contains("check-mode")
             || error.contains("auth") || error.contains("browser") || error.contains("login")) {
-            return "Tailscale SSH requires browser authentication. Connect in Terminal and complete the check first."
+            return .tailscaleCheck
         }
         if error.contains("permission denied") || error.contains("password") {
-            return "SSH authentication failed. Set up key or agent auth for this machine."
+            return .authDenied
         }
         if error.contains("connection refused") || error.contains("timed out") || error.contains("timeout")
             || error.contains("no route to host") || error.contains("could not resolve hostname") {
-            return "Couldn’t connect. Check that SSH, Remote Login, or Tailscale is on."
+            return .connection
         }
-        return "The SSH pull failed. Check the connection in Terminal."
+        return .generic
+    }
+
+    /// Settings shows fixed action text rather than echoing remote output.
+    static func message(for category: FailureCategory, target: String) -> String {
+        switch category {
+        case .hostKeyUnknown: return "Run `ssh \(target)` once in Terminal to verify the host key."
+        case .hostKeyChanged: return "The SSH host key changed. Verify the host’s identity before reconnecting."
+        case .authDenied: return "SSH authentication failed. Set up key or agent auth for this machine."
+        case .connection: return "Couldn’t connect. Check that SSH, Remote Login, or Tailscale is on."
+        case .remotePythonMissing: return "The remote Linux machine needs python3."
+        case .exportMissing: return "Enable ‘Allow other Macs to pull’ in PowerNotch on that Mac."
+        case .tailscaleCheck: return "Tailscale SSH requires browser authentication. Connect in Terminal and complete the check first."
+        case .outputTooLarge: return "The remote usage snapshot is too large (limit: 10 MB)."
+        case .timedOut: return "The SSH pull timed out after 120 seconds."
+        case .generic: return "The SSH pull failed. Check the connection in Terminal."
+        }
+    }
+
+    // Remote stderr can include credentials or authentication links. Keep only known SSH
+    // diagnostics whose variable fields are from the configured target, never arbitrary text.
+    static func safeStderrFirstLine(_ data: Data, target: String) -> String {
+        let bytes = data.prefix(512).prefix { $0 != 0x0A && $0 != 0x0D }
+        guard let line = String(bytes: bytes, encoding: .utf8) else { return "" }
+        if line == "Host key verification failed." || line == "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" {
+            return line
+        }
+        guard isValidTarget(target) else { return "" }
+        let host = target.split(separator: "@").last.map(String.init) ?? target
+        for key in ["ED25519", "ECDSA", "RSA", "DSA"] {
+            if line == "No \(key) host key is known for \(host) and you have requested strict checking." {
+                return line
+            }
+        }
+        return ""
+    }
+
+    static func failureMessage(
+        target: String, exitCode: Int32?, stderr: String, failure: Failure? = nil
+    ) -> String {
+        message(for: classify(exitCode: exitCode, stderr: stderr, failure: failure), target: target)
     }
 }

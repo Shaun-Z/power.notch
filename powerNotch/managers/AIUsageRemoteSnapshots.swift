@@ -1,5 +1,12 @@
 import Darwin
 import Foundation
+import os
+
+enum AIUsageRemoteDiagnostics {
+    private static let subsystem = Bundle.main.bundleIdentifier ?? "com.powernotch.app"
+    static let pull = Logger(subsystem: subsystem, category: "remote-pull")
+    static let export = Logger(subsystem: subsystem, category: "remote-export")
+}
 
 enum AIUsageRemoteSnapshotStore {
     private final class ExportState: @unchecked Sendable {
@@ -49,7 +56,17 @@ enum AIUsageRemoteSnapshotStore {
             exportState.enabled = enabled
             if !enabled {
                 exportState.lastWrite = nil
-                try AIUsageMultiDeviceSync.removeExportSnapshot(in: exportDirectory)
+                var info = stat()
+                let path = exportDirectory.appendingPathComponent("device-snapshot.json").path
+                let existed = lstat(path, &info) == 0
+                do {
+                    try AIUsageMultiDeviceSync.removeExportSnapshot(in: exportDirectory)
+                    if existed { AIUsageRemoteDiagnostics.export.info("Export removed") }
+                } catch {
+                    let details = error as NSError
+                    AIUsageRemoteDiagnostics.export.error("Export removal failed domain=\(details.domain, privacy: .public) code=\(details.code, privacy: .public)")
+                    throw error
+                }
             }
         }
     }
@@ -57,10 +74,19 @@ enum AIUsageRemoteSnapshotStore {
     static func exportLocal(_ snapshot: AIUsageDeviceSyncSnapshot) throws {
         try exportState.lock.withLock {
             guard exportState.enabled else { return }
-            if try AIUsageMultiDeviceSync.writeExportSnapshot(
-                snapshot, in: exportDirectory, previous: exportState.lastWrite, now: snapshot.updatedAt
-            ) {
-                exportState.lastWrite = snapshot
+            do {
+                if try AIUsageMultiDeviceSync.writeExportSnapshot(
+                    snapshot, in: exportDirectory, previous: exportState.lastWrite, now: snapshot.updatedAt
+                ) {
+                    exportState.lastWrite = snapshot
+                    AIUsageRemoteDiagnostics.export.debug("Export written")
+                } else {
+                    AIUsageRemoteDiagnostics.export.debug("Export skipped: unchanged within the write interval")
+                }
+            } catch {
+                let details = error as NSError
+                AIUsageRemoteDiagnostics.export.error("Export write failed domain=\(details.domain, privacy: .public) code=\(details.code, privacy: .public)")
+                throw error
             }
         }
     }
@@ -69,7 +95,14 @@ enum AIUsageRemoteSnapshotStore {
 enum AIUsageSSHRunner {
     enum Result: Sendable {
         case snapshot(Data, AIUsageDeviceSyncSnapshot)
-        case failure(String)
+        case failure(FailedPull)
+    }
+
+    struct FailedPull: Sendable {
+        let category: AIUsageSSH.FailureCategory
+        let exitCode: Int32?
+        let stderrFirstLine: String
+        let message: String
     }
 
     private enum Event: Sendable {
@@ -79,12 +112,28 @@ enum AIUsageSSHRunner {
     }
 
     static func pull(target: String) async -> Result {
+        func failed(
+            exitCode: Int32? = nil,
+            diagnostics: Data = Data(),
+            failure: AIUsageSSH.Failure? = nil,
+            messageOverride: String? = nil
+        ) -> Result {
+            let category = AIUsageSSH.classify(
+                exitCode: exitCode, stderr: String(decoding: diagnostics, as: UTF8.self), failure: failure
+            )
+            return .failure(FailedPull(
+                category: category, exitCode: exitCode,
+                stderrFirstLine: AIUsageSSH.safeStderrFirstLine(diagnostics, target: target),
+                message: messageOverride ?? AIUsageSSH.message(for: category, target: target)
+            ))
+        }
+
         guard let arguments = AIUsageSSH.arguments(for: target) else {
-            return .failure("Enter a valid SSH host, alias, or user@host.")
+            return failed(messageOverride: "Enter a valid SSH host, alias, or user@host.")
         }
         guard let scriptURL = Bundle.main.url(forResource: "powernotch-usage-sync", withExtension: "py"),
               let script = try? FileHandle(forReadingFrom: scriptURL) else {
-            return .failure("The bundled usage collector could not be opened.")
+            return failed(messageOverride: "The bundled usage collector could not be opened.")
         }
         defer { try? script.close() }
 
@@ -126,12 +175,12 @@ enum AIUsageSSHRunner {
                 throw SubprocessTimeoutError.executionFailed
             }
             guard code == 0 else {
-                return .failure(AIUsageSSH.failureMessage(
-                    target: target, exitCode: code, stderr: String(decoding: diagnostics, as: UTF8.self)
-                ))
+                return failed(exitCode: code, diagnostics: diagnostics)
             }
             guard let snapshot = AIUsageMultiDeviceSync.decodePeerPayload(data) else {
-                return .failure("The remote machine did not return a supported usage snapshot.")
+                return failed(
+                    exitCode: code, messageOverride: "The remote machine did not return a supported usage snapshot."
+                )
             }
             return .snapshot(data, snapshot)
         } catch {
@@ -141,7 +190,7 @@ enum AIUsageSSHRunner {
             } else {
                 failure = (error as? SubprocessTimeoutError) == .timedOut ? .timedOut : nil
             }
-            return .failure(AIUsageSSH.failureMessage(target: target, exitCode: nil, stderr: "", failure: failure))
+            return failed(failure: failure)
         }
     }
 

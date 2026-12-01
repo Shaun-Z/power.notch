@@ -26,3 +26,49 @@ defaults write com.powernotch.app aiUsageSyncDeviceIDOverride my-stable-mac-id
 ```
 
 UTC-hour buckets are shown in the hub’s local timezone. In half-hour-offset timezones, usage can appear up to 30 minutes away from its actual local hour.
+
+## Diagnostics
+
+Stream the pull and export events while you click **Test Connection** or **Pull Now**:
+
+```sh
+log stream --level debug --predicate 'subsystem == "com.powernotch.app" AND category BEGINSWITH "remote"'
+```
+
+To inspect retained events from the past hour:
+
+```sh
+log show --last 1h --info --debug --predicate 'subsystem == "com.powernotch.app" AND category BEGINSWITH "remote"'
+```
+
+- **Started** identifies a pull or connection test by machine ID. **Received snapshot** reports the elapsed time, byte count, reported device ID, number of providers, and whether the cache write succeeded, failed, or was skipped.
+- **Failed** reports elapsed time, the SSH exit code when available, and the same failure category used to choose the Settings message. A recognized SSH diagnostic may be included from the first line of stderr. Other stderr text is withheld because it may contain credentials or authentication links.
+- **Skipped** explains why a machine was disabled, busy, or not due, or why an in-flight reply was dropped after editing or removing the machine.
+- **History** counts cached peer snapshots read, distinct peers used after validation and deduplication, and ignored payloads. Cache and export filesystem errors report only the error domain and code.
+- **Export written**, **Export skipped**, and **Export removed** describe changes to the opt-in export. A skipped write means the data is unchanged and the write interval has not elapsed.
+
+The SSH target and stderr fields are marked private and appear as `<private>` unless private data logging is enabled. Stdout and snapshot contents are excluded from the logs. Some debug and info events may be available only in the live stream.
+
+### Reproduce the pull in Terminal
+
+Replace `user@host` with the Settings target. If PowerNotch is installed elsewhere, adjust the path to the bundled collector. This command uses the app’s exact SSH options and fixed remote command. It reads the collector on stdin and prints the aggregate snapshot to your Terminal on success.
+
+```sh
+target='user@host'
+collector='/Applications/powerNotch.app/Contents/Resources/powernotch-usage-sync.py'
+remote_command=$(cat <<'SSH_COMMAND'
+sh -c 'if [ "$(uname -s)" = Darwin ]; then path="$HOME/Library/Application Support/powerNotch/export/device-snapshot.json"; [ -f "$path" ] || exit 66; exec cat "$path"; fi; command -v python3 >/dev/null 2>&1 || exit 69; export PYTHONDONTWRITEBYTECODE=1; exec python3 - --stdout'
+SSH_COMMAND
+)
+
+/usr/bin/ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
+  -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -- "$target" "$remote_command" < "$collector"
+printf 'Exit status: %s\n' "$?"
+```
+
+| Exit status | Meaning |
+| --- | --- |
+| `0` | The remote command finished. PowerNotch still validates the JSON before caching it. |
+| `66` | The peer Mac’s export is missing. Enable **Allow other Macs to pull this Mac’s usage** there. |
+| `69` | Python 3 is missing from the Linux SSH session’s PATH. |
+| `255` | The SSH client reported a connection, authentication, or host-key failure. Check the Terminal diagnostic. |

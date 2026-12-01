@@ -14,7 +14,7 @@ final class AIUsageRemoteCoordinator: ObservableObject {
         var connectionMessage: String?
     }
 
-    private enum Operation { case pull, test }
+    private enum Operation: String { case pull, test }
 
     @Published private(set) var machines: [AIUsageRemoteMachine] = []
     @Published private(set) var statuses: [UUID: Status] = [:]
@@ -89,9 +89,12 @@ final class AIUsageRemoteCoordinator: ObservableObject {
     }
 
     func pullNow(_ id: UUID) {
-        guard let machine = machines.first(where: { $0.id == id }),
-              AIUsageSSH.shouldPull(lastAttempt: statuses[id]?.lastAttempt, now: Date(),
-                                    manually: true, isEnabled: machine.isEnabled) else { return }
+        guard let machine = machines.first(where: { $0.id == id }) else { return }
+        guard AIUsageSSH.shouldPull(lastAttempt: statuses[id]?.lastAttempt, now: Date(),
+                                    manually: true, isEnabled: machine.isEnabled) else {
+            logSkip(id, operation: .pull, reason: "disabled")
+            return
+        }
         enqueue(id, operation: .pull)
         drainQueue()
     }
@@ -101,6 +104,8 @@ final class AIUsageRemoteCoordinator: ObservableObject {
             try AIUsageRemoteSnapshotStore.deletePeer(id)
             return true
         } catch {
+            let details = error as NSError
+            AIUsageRemoteDiagnostics.pull.error("Cache delete failed domain=\(details.domain, privacy: .public) code=\(details.code, privacy: .public)")
             statuses[id, default: Status()].lastError = "Couldn’t delete the cached usage snapshot: \(error.localizedDescription)"
             persist()
             return false
@@ -119,21 +124,31 @@ final class AIUsageRemoteCoordinator: ObservableObject {
             if AIUsageSSH.shouldPull(lastAttempt: statuses[machine.id]?.lastAttempt, now: now,
                                      isEnabled: machine.isEnabled) {
                 enqueue(machine.id, operation: .pull)
+            } else {
+                logSkip(machine.id, operation: .pull, reason: machine.isEnabled ? "not due" : "disabled")
             }
         }
         drainQueue()
     }
 
     private func enqueue(_ id: UUID, operation: Operation) {
-        guard busyIDs.insert(id).inserted else { return }
+        guard busyIDs.insert(id).inserted else {
+            logSkip(id, operation: operation, reason: "busy")
+            return
+        }
         queue.append((id, operation))
     }
 
     private func drainQueue() {
         while activeCount < 3, !queue.isEmpty {
             let request = queue.removeFirst()
-            guard let machine = machines.first(where: { $0.id == request.id }),
-                  request.operation == .test || machine.isEnabled else {
+            guard let machine = machines.first(where: { $0.id == request.id }) else {
+                logSkip(request.id, operation: request.operation, reason: "removed")
+                busyIDs.remove(request.id)
+                continue
+            }
+            guard request.operation == .test || machine.isEnabled else {
+                logSkip(request.id, operation: request.operation, reason: "disabled")
                 busyIDs.remove(request.id)
                 continue
             }
@@ -145,30 +160,41 @@ final class AIUsageRemoteCoordinator: ObservableObject {
                 statuses[machine.id, default: Status()].lastAttempt = Date()
                 persist()
             }
+            AIUsageRemoteDiagnostics.pull.info("Started machine=\(machine.id.uuidString, privacy: .public) operation=\(request.operation.rawValue, privacy: .public) target=\(machine.sshTarget, privacy: .private)")
             Task(priority: .utility) { [weak self] in
+                let start = ContinuousClock.now
                 let result = await AIUsageSSHRunner.pull(target: machine.sshTarget)
-                self?.finish(result, machine: machine, operation: request.operation, revision: revision)
+                let elapsed = start.duration(to: .now).components
+                let durationMS = elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000
+                self?.finish(result, machine: machine, operation: request.operation, revision: revision, durationMS: durationMS)
             }
         }
     }
 
     private func finish(
-        _ result: AIUsageSSHRunner.Result, machine: AIUsageRemoteMachine, operation: Operation, revision: UUID
+        _ result: AIUsageSSHRunner.Result, machine: AIUsageRemoteMachine, operation: Operation, revision: UUID,
+        durationMS: Int64
     ) {
         let id = machine.id
         activeCount -= 1
         busyIDs.remove(id)
         defer { enqueueDueMachines() }
         // An edit or removal can invalidate an in-flight reply. Never cache it after that.
-        guard revisions[id] == revision, machines.contains(where: { $0.id == id }) else { return }
+        guard revisions[id] == revision, machines.contains(where: { $0.id == id }) else {
+            logSkip(id, operation: operation, reason: "stale revision")
+            return
+        }
 
         switch result {
-        case .failure(let message):
-            statuses[id, default: Status()].lastError = message
+        case .failure(let failure):
+            let exitCode = failure.exitCode.map { String($0) } ?? "unavailable"
+            AIUsageRemoteDiagnostics.pull.error("Failed machine=\(id.uuidString, privacy: .public) operation=\(operation.rawValue, privacy: .public) durationMS=\(durationMS, privacy: .public) exitCode=\(exitCode, privacy: .public) category=\(failure.category.rawValue, privacy: .public) stderr=\(failure.stderrFirstLine, privacy: .private)")
+            statuses[id, default: Status()].lastError = failure.message
         case .snapshot(let data, let snapshot):
             let reportedID = AIUsageMultiDeviceSync.sanitizeDeviceID(snapshot.deviceID)
             statuses[id, default: Status()].reportedDeviceID = reportedID
             let hubDeviceID = localDeviceID?()
+            var cacheWrite = "skipped"
             if reportedID == hubDeviceID {
                 statuses[id, default: Status()].lastError = "This target reports this Mac’s device ID. Its usage is excluded."
                 onCacheChange?()
@@ -180,6 +206,7 @@ final class AIUsageRemoteCoordinator: ObservableObject {
             } else {
                 do {
                     try AIUsageRemoteSnapshotStore.writePeer(data, for: id)
+                    cacheWrite = "ok"
                     statuses[id, default: Status()].lastSuccess = Date()
                     statuses[id, default: Status()].lastError = nil
                     if operation == .test {
@@ -187,10 +214,18 @@ final class AIUsageRemoteCoordinator: ObservableObject {
                     }
                     onCacheChange?()
                 } catch {
+                    cacheWrite = "failed"
+                    let details = error as NSError
+                    AIUsageRemoteDiagnostics.pull.error("Cache write failed domain=\(details.domain, privacy: .public) code=\(details.code, privacy: .public)")
                     statuses[id, default: Status()].lastError = "Couldn’t save the remote usage snapshot: \(error.localizedDescription)"
                 }
             }
+            AIUsageRemoteDiagnostics.pull.info("Received snapshot machine=\(id.uuidString, privacy: .public) operation=\(operation.rawValue, privacy: .public) durationMS=\(durationMS, privacy: .public) bytes=\(data.count, privacy: .public) deviceID=\(reportedID, privacy: .public) providers=\(snapshot.providers.count, privacy: .public) cacheWrite=\(cacheWrite, privacy: .public)")
         }
         persist()
+    }
+
+    private func logSkip(_ id: UUID, operation: Operation, reason: String) {
+        AIUsageRemoteDiagnostics.pull.debug("Skipped machine=\(id.uuidString, privacy: .public) operation=\(operation.rawValue, privacy: .public) reason=\(reason, privacy: .public)")
     }
 }

@@ -297,6 +297,7 @@ enum AIUsageHistoryCollector {
             )
             syncedDevices = peerResult.peers
             ignoredSyncFileCount = peerResult.ignoredFileCount
+            AIUsageRemoteDiagnostics.pull.info("History cachedPeersRead=\(cached.count, privacy: .public) peersUsed=\(peerResult.peers.count, privacy: .public) ignoredFileCount=\(peerResult.ignoredFileCount, privacy: .public)")
             for (rawProvider, hours) in peerResult.bucketsByProviderUTCHour {
                 guard let provider = AIProviderID(rawValue: rawProvider) else { continue }
                 mergeBuckets(hours, into: &combinedUTCHours[provider, default: [:]])

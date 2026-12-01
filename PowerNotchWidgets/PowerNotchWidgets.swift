@@ -11,6 +11,10 @@ import Charts
 import SwiftUI
 import WidgetKit
 
+#if WIDGET_PREVIEW_HOST
+import AppKit
+#endif
+
 // MARK: - Timeline Entry & Provider
 
 struct AIUsageWidgetEntry: TimelineEntry {
@@ -664,13 +668,12 @@ private struct LargeProviderPageView: View {
             // Upper Section: Compact Rings (or Direct Numeric Balance — Zero Duplication)
             largeUpperQuotaSection
 
-            // Lower Section: Tokens / Spend / Requests Line Chart
+            // Lower Section: Tokens / Spend / Requests Trend
             LargeTrendCard(
                 page: page,
                 selectedMetric: selectedChartMetric,
                 selectedRange: selectedChartRange,
-                selectedDeviceID: selectedChartDeviceID,
-                referenceDate: referenceDate
+                selectedDeviceID: selectedChartDeviceID
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .layoutPriority(1)
@@ -968,14 +971,13 @@ private struct LargeProviderPageView: View {
     }
 }
 
-// MARK: - Large Widget 30-Day Trend Line Chart Card
+// MARK: - Large Widget Trend Card
 
 private struct LargeTrendCard: View {
     let page: AIUsageWidgetProviderPage
     let selectedMetric: AIUsageChartMetric
     let selectedRange: AIUsageChartRange
     let selectedDeviceID: String?
-    let referenceDate: Date
 
     private var deviceHistories: [AIUsageWidgetDeviceHistory] { page.deviceHistories ?? [] }
 
@@ -990,42 +992,17 @@ private struct LargeTrendCard: View {
     }
 
     private struct IndexedPoint: Identifiable {
-        let index: Int
-        let dayKey: String
+        let index: Double
         let shortDateLabel: String
         let value: Double
 
-        var id: Int { index }
+        var id: Double { index }
     }
 
-    private var resolvedHistory: [AIUsageWidgetDailyPoint] {
-        let window = selectedRange.points(for: page, device: selectedDevice)
-        if !window.isEmpty {
-            return window
-        }
-        if selectedRange == .day {
-            // Hour buckets only come from usage logs; an empty list is a real "no usage" answer.
-            return []
-        }
-        // Build empty 30-day scaffold so axis labels remain clean
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: referenceDate)
-        let df = DateFormatter()
-        df.calendar = Calendar(identifier: .gregorian)
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.timeZone = .current
-        df.dateFormat = "yyyy-MM-dd"
-        return (0..<30).reversed().compactMap { offset in
-            guard let date = cal.date(byAdding: .day, value: -offset, to: today) else { return nil }
-            return AIUsageWidgetDailyPoint(dayKey: df.string(from: date), tokens: 0, cost: 0, requests: 0)
-        }
-    }
-
-    private var chartPoints: [IndexedPoint] {
-        resolvedHistory.enumerated().map { idx, pt in
+    private func chartPoints(for history: [AIUsageWidgetDailyPoint]) -> [IndexedPoint] {
+        history.enumerated().map { idx, pt in
             IndexedPoint(
-                index: idx,
-                dayKey: pt.dayKey,
+                index: Double(idx),
                 shortDateLabel: pt.shortDateLabel,
                 value: selectedMetric.value(for: pt)
             )
@@ -1045,12 +1022,13 @@ private struct LargeTrendCard: View {
     }
 
     var body: some View {
-        let points = chartPoints
+        let history = selectedRange.points(for: page, device: selectedDevice)
+        let points = chartPoints(for: history)
         let maxValue = points.map(\.value).max() ?? 0
         let hasData = maxValue > 0
 
         VStack(alignment: .leading, spacing: 6) {
-            // Card Header: "Trend" + compact segmented range pill + latest/peak callout
+            // Keep the range controls together when a device name is long.
             HStack(spacing: 6) {
                 HStack(spacing: 6) {
                     Text("Trend")
@@ -1067,38 +1045,23 @@ private struct LargeTrendCard: View {
                     .padding(1.5)
                     .background(Capsule().fill(Color.primary.opacity(0.06)))
                     .fixedSize()
-                    if !deviceHistories.isEmpty {
-                        devicePill
-                    }
                 }
                 .layoutPriority(1)
 
                 Spacer(minLength: 4)
 
-                if hasData {
-                    let todayVal = points.last?.value ?? 0
-                    let latestLabel = selectedRange == .day ? "Last" : "Today"
-                    Text("\(latestLabel) \(formatMetricValue(todayVal, for: selectedMetric)) · Peak \(formatMetricValue(maxValue, for: selectedMetric))")
-                        .font(.system(size: 8.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                } else {
-                    Text(selectedRange == .day ? "Last 24h" : "Last \(selectedRange.totalLabel)")
-                        .font(.system(size: 8.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(.secondary.opacity(0.8))
-                        .lineLimit(1)
+                if !deviceHistories.isEmpty {
+                    devicePill
                 }
             }
 
             // 3 Interactive Metric Switcher Pills (Single-row compact chips)
             HStack(spacing: 4) {
                 ForEach(AIUsageChartMetric.allCases) { metric in
-                    metricPill(for: metric)
+                    metricPill(for: metric, history: history)
                 }
             }
 
-            // Smooth Line Chart
             if hasData {
                 trendChartView(points: points, maxValue: maxValue)
             } else {
@@ -1144,64 +1107,42 @@ private struct LargeTrendCard: View {
         }()
         let seriesLabel = selectedMetric.shortLabel
         let seriesColor = activeSeriesColor
-        let areaGradient = LinearGradient(
-            colors: [
-                seriesColor.opacity(0.28),
-                seriesColor.opacity(0.02)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-
         GeometryReader { proxy in
             let yTickValues: [Double] = proxy.size.height >= 64 ? [0, yUpper * 0.5, yUpper] : [0, yUpper]
+            // A ratio mark can collapse on a continuous axis. Leave room for the trailing labels.
+            let barWidth = max(1, (proxy.size.width - 30) * 0.7 / CGFloat(max(1, points.count)))
 
             Chart {
                 ForEach(points) { pt in
-                    AreaMark(
-                        x: .value("Day", pt.index),
-                        yStart: .value("Base", 0.0),
-                        yEnd: .value(seriesLabel, pt.value)
-                    )
-                    .interpolationMethod(.monotone)
-                    .foregroundStyle(areaGradient)
-
-                    LineMark(
-                        x: .value("Day", pt.index),
-                        y: .value(seriesLabel, pt.value)
-                    )
-                    .interpolationMethod(.monotone)
-                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(seriesColor)
-                }
-
-                if let last = points.last, last.value > 0 {
-                    PointMark(
-                        x: .value("Day", last.index),
-                        y: .value(seriesLabel, last.value)
-                    )
-                    .symbolSize(20)
-                    .foregroundStyle(seriesColor)
-                } else if let peak = points.max(by: { $0.value < $1.value }), peak.value > 0 {
-                    PointMark(
-                        x: .value("Day", peak.index),
-                        y: .value(seriesLabel, peak.value)
-                    )
-                    .symbolSize(20)
-                    .foregroundStyle(seriesColor)
+                    if pt.value > 0 {
+                        let opacity = pt.index == Double(lastIndex) ? 1.0 : 0.6
+                        BarMark(
+                            x: .value("Day", pt.index),
+                            yStart: .value("Base", 0.0),
+                            yEnd: .value(seriesLabel, pt.value),
+                            width: .fixed(barWidth)
+                        )
+                        .foregroundStyle(LinearGradient(
+                            colors: [seriesColor.opacity(opacity), seriesColor.opacity(opacity * 0.8)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ))
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2))
+                    }
                 }
             }
-            .chartXScale(domain: 0...max(1, lastIndex))
+            .chartXScale(domain: -0.5...(Double(lastIndex) + 0.5), range: .plotDimension(padding: 0))
             .chartYScale(domain: 0...yUpper)
             .chartXAxis {
-                AxisMarks(values: xTickIndices) { value in
-                    if let idx = value.as(Int.self), idx >= 0, idx < points.count {
+                AxisMarks(preset: .aligned, values: xTickIndices.map(Double.init)) { value in
+                    if let position = value.as(Double.self),
+                       let idx = Int(exactly: position), points.indices.contains(idx) {
                         let anchor: UnitPoint = {
                             if idx == 0 && points.count > 1 { return .topLeading }
                             if idx == lastIndex && points.count > 1 { return .topTrailing }
                             return .top
                         }()
-                        AxisValueLabel(anchor: anchor) {
+                        AxisValueLabel(centered: false, anchor: anchor, collisionResolution: .disabled, offsetsMarks: false) {
                             Text(idx == lastIndex ? (selectedRange == .day ? "Now" : "Today") : points[idx].shortDateLabel)
                                 .font(.system(size: 8, weight: .medium, design: .monospaced))
                                 .foregroundStyle(.secondary.opacity(0.85))
@@ -1246,7 +1187,7 @@ private struct LargeTrendCard: View {
             .padding(.horizontal, 5.5)
             .padding(.vertical, 3.5)
             .background(Capsule().fill(Color.primary.opacity(0.08)))
-            .frame(maxWidth: 95)
+            .frame(maxWidth: 95, alignment: .trailing)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Trend device: \(label)")
@@ -1276,10 +1217,10 @@ private struct LargeTrendCard: View {
     }
 
     @ViewBuilder
-    private func metricPill(for metric: AIUsageChartMetric) -> some View {
+    private func metricPill(for metric: AIUsageChartMetric, history: [AIUsageWidgetDailyPoint]) -> some View {
         let isActive = metric == selectedMetric
         let tint = metricColor(for: metric)
-        let totalText = formattedRangeTotal(for: metric)
+        let totalText = formattedRangeTotal(for: metric, history: history)
 
         Button(intent: AIUsageWidgetSelectChartMetricIntent(metric: metric)) {
             HStack(spacing: 3) {
@@ -1318,27 +1259,13 @@ private struct LargeTrendCard: View {
     }
 
     /// Totals follow the selected range, so a 1D pill never advertises a 30-day number.
-    private func formattedRangeTotal(for metric: AIUsageChartMetric) -> String {
-        let window = resolvedHistory
-        switch metric {
-        case .tokens:
-            let t = window.reduce(Int64(0)) { $0 + max(0, $1.tokens) }
-            return t > 0 ? formatCompactCount(Double(t)) : "—"
-        case .cost:
-            let c = window.reduce(0) { $0 + max(0, $1.cost) }
-            return c > 0.0001 ? formatCompactCurrency(c, symbol: costCurrencySymbol) : "—"
-        case .requests:
-            let r = window.reduce(0) { $0 + max(0, $1.requests) }
-            return r > 0 ? formatCompactCount(Double(r)) : "—"
-        }
-    }
-
-    private func formatMetricValue(_ value: Double, for metric: AIUsageChartMetric) -> String {
+    private func formattedRangeTotal(for metric: AIUsageChartMetric, history: [AIUsageWidgetDailyPoint]) -> String {
+        let total = metric.total(for: history)
         switch metric {
         case .tokens, .requests:
-            return formatCompactCount(value)
+            return total > 0 ? formatCompactCount(total) : "—"
         case .cost:
-            return formatCompactCurrency(value, symbol: costCurrencySymbol)
+            return total > 0.0001 ? formatCompactCurrency(total, symbol: costCurrencySymbol) : "—"
         }
     }
 
@@ -1835,7 +1762,9 @@ private enum AIUsageWidgetPreviewFixtures {
         }
     }
 
-    static func makeProviders(now: Date) -> [AIUsageWidgetProviderPage] {
+    static func makeProviders(
+        now: Date, peerDisplayName: String = "Linux Workstation"
+    ) -> [AIUsageWidgetProviderPage] {
         let antigravityDaily = makeDailyHistory(
             days: 30,
             referenceDate: now,
@@ -1878,7 +1807,7 @@ private enum AIUsageWidgetPreviewFixtures {
         let sampleDevices = [true, false].map { local in
             AIUsageWidgetDeviceHistory(
                 deviceID: local ? "preview-mac" : "preview-linux",
-                displayName: local ? "This Mac" : "Linux Workstation",
+                displayName: local ? "This Mac" : peerDisplayName,
                 platform: local ? "macos" : "linux",
                 isLocal: local,
                 updatedAt: now,
@@ -2309,10 +2238,13 @@ private func makeLargePreviewCard(
     providerIndex: Int,
     pageIndex: Int,
     metric: AIUsageChartMetric,
-    range: AIUsageChartRange
+    range: AIUsageChartRange,
+    selectedDeviceID: String? = nil,
+    peerDisplayName: String = "Linux Workstation",
+    outerPadding: CGFloat = 16
 ) -> some View {
     let now = AIUsageWidgetPreviewFixtures.baseDate
-    let providers = AIUsageWidgetPreviewFixtures.makeProviders(now: now)
+    let providers = AIUsageWidgetPreviewFixtures.makeProviders(now: now, peerDisplayName: peerDisplayName)
     let page = providers[providerIndex]
     return WidgetCanvasCard(accentColor: page.accentColor, width: 328, height: 326) {
         LargeProviderPageView(
@@ -2324,11 +2256,12 @@ private func makeLargePreviewCard(
             showRemaining: true,
             selectedChartMetric: metric,
             selectedChartRange: range,
+            selectedChartDeviceID: selectedDeviceID,
             updatedAt: now,
             referenceDate: now
         )
     }
-    .padding(16)
+    .padding(outerPadding)
 }
 
 #Preview("Large · Interactive") {
@@ -2391,6 +2324,32 @@ private func makeLargePreviewCard(
 }
 
 #if WIDGET_PREVIEW_HOST
+@MainActor
+func renderLargeTrendPreviews(to directory: URL) throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let scenarios: [(name: String, index: Int, metric: AIUsageChartMetric, range: AIUsageChartRange, deviceID: String?)] = [
+        ("spend-1d-all", 0, .cost, .day, nil),
+        ("spend-7d-all", 0, .cost, .week, nil),
+        ("spend-30d-all", 0, .cost, .month, nil),
+        ("tokens-7d-long-device", 0, .tokens, .week, "preview-linux"),
+        ("spend-30d-long-device", 0, .cost, .month, "preview-linux"),
+        ("spend-7d-no-devices", 1, .cost, .week, nil)
+    ]
+    for scenario in scenarios {
+        let renderer = ImageRenderer(content: makeLargePreviewCard(
+            providerIndex: scenario.index, pageIndex: scenario.index, metric: scenario.metric,
+            range: scenario.range, selectedDeviceID: scenario.deviceID,
+            peerDisplayName: "Shaun's MacBook Pro", outerPadding: 0
+        ))
+        renderer.scale = 2
+        guard let image = renderer.cgImage,
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try png.write(to: directory.appendingPathComponent(scenario.name + ".png"), options: .atomic)
+    }
+}
+
 struct PowerNotchWidgetsPreviewGalleryView: View {
     enum DataSource: String, CaseIterable, Identifiable {
         case sample = "Sample"
