@@ -28,13 +28,35 @@ enum AIUsageSSH {
         }
     }
 
-    static func arguments(for target: String) -> [String]? {
+    private static let connectionOptions = [
+        "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+        "-o", "StrictHostKeyChecking=yes", "-o", "ServerAliveInterval=5",
+        "-o", "ServerAliveCountMax=2",
+    ]
+
+    static func controlPath(in directory: String, machineID: UUID) -> String? {
+        guard directory.hasPrefix("/"), !directory.contains("%"),
+              directory.utf8.allSatisfy({ $0 > 32 && $0 < 127 && $0 != 34 && $0 != 39 && $0 != 92 }) else {
+            return nil
+        }
+        let machine = machineID.uuidString.prefix(13).filter { $0 != "-" }.lowercased()
+        let path = directory + "/" + machine + "-%C"
+        // %C expands to a 40-byte hash. ssh also appends a dot and 16 bytes while binding.
+        return path.utf8.count - 2 + 40 + 17 <= 100 ? path : nil
+    }
+
+    static func arguments(for target: String, controlPath: String? = nil) -> [String]? {
         guard isValidTarget(target) else { return nil }
-        return [
-            "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-            "-o", "StrictHostKeyChecking=yes", "-o", "ServerAliveInterval=5",
-            "-o", "ServerAliveCountMax=2", "--", target, remoteCommand
-        ]
+        var options = connectionOptions
+        if let controlPath {
+            options += ["-o", "ControlMaster=auto", "-o", "ControlPersist=20m", "-o", "ControlPath=\(controlPath)"]
+        }
+        return options + ["--", target, remoteCommand]
+    }
+
+    static func closeArguments(for target: String, controlPath: String) -> [String]? {
+        guard isValidTarget(target) else { return nil }
+        return connectionOptions + ["-q", "-o", "ControlPath=\(controlPath)", "-O", "exit", "--", target]
     }
 
     static func shouldPull(lastAttempt: Date?, now: Date, manually: Bool = false, isEnabled: Bool = true) -> Bool {

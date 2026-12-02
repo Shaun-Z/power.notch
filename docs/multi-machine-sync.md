@@ -1,6 +1,6 @@
 # Multi-Machine Trends over SSH
 
-The Mac running PowerNotch is the hub. It pulls usage over system SSH and combines each machine’s local usage in the widget. The large widget can also show **This Mac** or a single peer. Each enabled remote is checked at most every 15 minutes, and **Pull Now** starts a manual pull. The hub keeps the last good snapshot on disk so its data is available while the remote is offline.
+The Mac running PowerNotch is the hub. It pulls usage over system SSH and combines each machine’s local usage in the widget. The large widget can also show **This Mac** or a single peer. Each enabled remote is checked at most every 15 minutes, and **Pull Now** starts a manual pull. PowerNotch can keep each SSH connection open for 20 minutes between pulls, using a private control socket on the hub. The hub keeps the last good snapshot on disk so its data is available while the remote is offline.
 
 ## Set up access
 
@@ -21,7 +21,9 @@ A configured name takes precedence over the remote’s name. The widget always u
 
 Settings shows **Last pull** for the hub’s most recent successful pull and **Data from** for the source snapshot’s timestamp. If a Mac’s export was already at least an hour old when the hub received it, Settings prompts you to check that PowerNotch and allow-pull are active on that Mac. Linux creates a snapshot on demand and does not get an export-age warning. The hub chooses between duplicate snapshots by local cache receipt time. For equal receipt times, it uses a source timestamp within five minutes of receipt as a tie-break and disregards timestamps outside that tolerance.
 
-Linux device IDs use `linux-` followed by the first 16 hex digits of the SHA-256 of the machine ID. The collector tries `/etc/machine-id` and then `/var/lib/dbus/machine-id`. On systems with neither, it generates a random ID once and stores it in `$XDG_STATE_HOME/powernotch/device-id` (default `~/.local/state/powernotch/device-id`). Only this fallback writes to disk, with mode `0600` for the file and `0700` for its directory. The hostname remains a display name. `POWERNOTCH_DEVICE_ID` supplies an explicit override. Each target’s next successful pull replaces its old cache with the new ID. Offline legacy caches age out of the trends window.
+Linux device IDs use `linux-` followed by the first 16 hex digits of the SHA-256 of the machine ID. The collector tries `/etc/machine-id` and then `/var/lib/dbus/machine-id`. On systems with neither, it generates a random ID once and stores it in `$XDG_STATE_HOME/powernotch/device-id` (default `~/.local/state/powernotch/device-id`). The ID file uses mode `0600` for the file and `0700` for its directory. The hostname remains a display name. `POWERNOTCH_DEVICE_ID` supplies an explicit override. Each target’s next successful pull replaces its old cache with the new ID. Offline legacy caches age out of the trends window.
+
+The collector caches per-file UTC-hour totals for Codex, Copilot, and Pi in `$XDG_STATE_HOME/powernotch/scan-cache-v1.json` (default `~/.local/state/powernotch/scan-cache-v1.json`). It rereads Claude logs on each run. The private cache contains local paths, file metadata, and numeric totals. It stays on the peer. It is safe to delete the cache file. The next pull will rescan the logs and rebuild it.
 
 For testing or overriding the machine-ID source, set `POWERNOTCH_MACHINE_ID_FILE` to the file to read. An empty or unreadable file uses the persisted random ID.
 
@@ -61,7 +63,7 @@ The SSH target and stderr fields are marked private and appear as `<private>` un
 
 ### Reproduce the pull in Terminal
 
-Replace `user@host` with the Settings target. If PowerNotch is installed elsewhere, adjust the path to the bundled collector. This command uses the app’s exact SSH options and fixed remote command. It reads the collector on stdin and prints the aggregate snapshot to your Terminal on success.
+Replace `user@host` with the Settings target. If PowerNotch is installed elsewhere, adjust the path to the bundled collector. This command uses the app’s fixed remote command and direct-connection options. It reads the collector on stdin and prints the aggregate snapshot to your Terminal on success.
 
 ```sh
 target='user@host'

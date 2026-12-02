@@ -17509,9 +17509,6 @@
         }
       }
     },
-    "Remote data is stale — check that PowerNotch on that machine is running and allow-pull is on." : {
-
-    },
     "Remote Machine" : {
 
     },
@@ -21371,6 +21368,12 @@
       }
     },
     "Test Connection" : {
+
+    },
+    "The remote Mac’s export was stale when pulled. Check that PowerNotch is running and allow-pull is on there." : {
+
+    },
+    "These targets report the same machine ID, so only one is counted. If they are different machines, regenerate the machine ID on one of them (`sudo systemd-machine-id-setup` after removing `/etc/machine-id`) or set `POWERNOTCH_DEVICE_ID` there." : {
 
     },
     "This Mac’s device ID" : {

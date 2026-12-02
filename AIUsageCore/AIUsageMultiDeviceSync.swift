@@ -486,18 +486,8 @@ extension AIUsageMultiDeviceSync {
     @discardableResult
     static func writePrivateFile(_ data: Data, named name: String, in directory: URL) throws -> URL {
         try validateFileName(name)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        let dirFD = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-        guard dirFD >= 0 else { throw fileError() }
+        let dirFD = try openPrivateDirectory(directory)
         defer { close(dirFD) }
-
-        var directoryInfo = stat()
-        guard fstat(dirFD, &directoryInfo) == 0, directoryInfo.st_uid == getuid(),
-              directoryInfo.st_mode & 0o200 != 0 else { throw CocoaError(.fileWriteNoPermission) }
-        if directoryInfo.st_mode & 0o777 != 0o700 {
-            guard fchmod(dirFD, 0o700) == 0 else { throw fileError() }
-        }
         let original = try regularFile(named: name, directoryFD: dirFD)
 
         let tempName = ".snapshot-\(UUID().uuidString).tmp"
@@ -530,6 +520,28 @@ extension AIUsageMultiDeviceSync {
         }
         guard renameat(dirFD, tempName, dirFD, name) == 0 else { throw fileError() }
         return directory.appendingPathComponent(name)
+    }
+
+    static func preparePrivateDirectory(_ directory: URL) throws {
+        close(try openPrivateDirectory(directory))
+    }
+
+    private static func openPrivateDirectory(_ directory: URL) throws -> Int32 {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let dirFD = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard dirFD >= 0 else { throw fileError() }
+        var validated = false
+        defer { if !validated { close(dirFD) } }
+
+        var directoryInfo = stat()
+        guard fstat(dirFD, &directoryInfo) == 0, directoryInfo.st_uid == getuid(),
+              directoryInfo.st_mode & 0o200 != 0 else { throw CocoaError(.fileWriteNoPermission) }
+        if directoryInfo.st_mode & 0o777 != 0o700 {
+            guard fchmod(dirFD, 0o700) == 0 else { throw fileError() }
+        }
+        validated = true
+        return dirFD
     }
 
     static func removePrivateFile(named name: String, in directory: URL) throws {

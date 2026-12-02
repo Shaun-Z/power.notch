@@ -3,7 +3,7 @@
 
 Scans local CLI/IDE usage logs on Linux or macOS for the trailing 31 days (bucketed by UTC hour)
 and prints a device snapshot (schemaVersion 1) to stdout.
-Only aggregated numeric counters (`tokens`, `requests`, `costUSD`) and device metadata are stored;
+The snapshot contains only aggregated counters (`tokens`, `requests`, `costUSD`) and device metadata;
 no conversation text, file paths, or credentials leave the machine.
 """
 
@@ -28,6 +28,11 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 import urllib.parse
 
 SCHEMA_VERSION = 1
+SCAN_CACHE_SCHEMA = 1
+# Bump when changing the cached parsers or any shared log interpretation rules.
+SCAN_CACHE_PARSER_VERSION = 1
+SCAN_CACHE_NAME = "scan-cache-v1.json"
+SCAN_CACHE_MAX_BYTES = 50 * 1024 * 1024
 
 
 def sanitize_device_id(raw: str) -> str:
@@ -59,15 +64,31 @@ def default_device_name() -> str:
     return host or "linux-host"
 
 
-def _persistent_linux_device_id(state_home: str) -> str:
-    directory = Path(state_home) / "powernotch"
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        if os.fstat(directory_fd).st_uid != os.getuid():
-            raise OSError("PowerNotch state directory must belong to the current user")
-        os.fchmod(directory_fd, 0o700)
+def _state_root(home_path: str, state_home: Optional[str] = None) -> str:
+    root = state_home if state_home is not None else os.environ.get("XDG_STATE_HOME", "")
+    return root if os.path.isabs(root) else os.path.join(home_path, ".local", "state")
 
+
+def _open_state_directory(state_home: str, *, create: bool) -> int:
+    directory = Path(state_home) / "powernotch"
+    if create:
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        metadata = os.fstat(fd)
+        if metadata.st_uid != os.getuid():
+            raise OSError("PowerNotch state directory must belong to the current user")
+        if stat.S_IMODE(metadata.st_mode) != 0o700:
+            os.fchmod(fd, 0o700)
+        return fd
+    except OSError:
+        os.close(fd)
+        raise
+
+
+def _persistent_linux_device_id(state_home: str) -> str:
+    directory_fd = _open_state_directory(state_home, create=True)
+    try:
         def read_id() -> str:
             fd = os.open("device-id", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
             with os.fdopen(fd, "rb") as file:
@@ -138,10 +159,7 @@ def default_device_id(
         if seed:
             return "linux-" + hashlib.sha256(seed).hexdigest()[:16]
 
-    state_root = state_home if state_home is not None else os.environ.get("XDG_STATE_HOME", "")
-    if not os.path.isabs(state_root):
-        state_root = os.path.join(home_path, ".local", "state")
-    return _persistent_linux_device_id(state_root)
+    return _persistent_linux_device_id(_state_root(home_path, state_home))
 
 
 def current_platform_name() -> str:
@@ -341,6 +359,132 @@ def merge_buckets(target: Dict[str, Dict[str, Any]], source: Dict[str, Dict[str,
         add_bucket(target, key, bucket["tokens"], bucket["requests"], bucket["costUSD"])
 
 
+def scan_cache_version_key() -> str:
+    # The collector is piped through stdin, so its source file need not exist.
+    # Pricing constants live in model_rate; the digest follows edits to its table and dispatch.
+    pricing = model_rate.__code__
+    return hashlib.sha256(repr((
+        SCAN_CACHE_PARSER_VERSION, pricing.co_code, pricing.co_consts,
+    )).encode("utf-8")).hexdigest()
+
+
+class ScanCache:
+    def __init__(self, home_path: str) -> None:
+        self.root = _state_root(home_path)
+        self.version = scan_cache_version_key()
+        self.previous: Dict[str, Dict[str, Any]] = {}
+        self.current: Dict[str, Dict[str, Any]] = {}
+
+    def __enter__(self) -> "ScanCache":
+        try:
+            directory_fd = _open_state_directory(self.root, create=False)
+            try:
+                fd = os.open(SCAN_CACHE_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+            finally:
+                os.close(directory_fd)
+            with os.fdopen(fd, "rb") as file:
+                info = os.fstat(file.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or (
+                    stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > SCAN_CACHE_MAX_BYTES
+                ):
+                    return self
+                data = file.read(SCAN_CACHE_MAX_BYTES + 1)
+            if len(data) <= SCAN_CACHE_MAX_BYTES:
+                payload = _load_log_json(data)
+                if isinstance(payload, dict) and payload.get("schemaVersion") == SCAN_CACHE_SCHEMA and (
+                    payload.get("versionKey") == self.version and isinstance(payload.get("entries"), dict)
+                ):
+                    entries = payload["entries"]
+                    if payload.get("entriesHash") == self._hash_entries(entries):
+                        self.previous = entries
+        except (OSError, ValueError, RecursionError):
+            pass
+        return self
+
+    def __exit__(self, error_type: Any, error: Any, traceback: Any) -> None:
+        if error_type is None and self.current != self.previous:
+            self._save()
+
+    @staticmethod
+    def _json(value: Any) -> bytes:
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
+
+    @classmethod
+    def _hash_entries(cls, entries: Dict[str, Any]) -> str:
+        return hashlib.sha256(cls._json(entries)).hexdigest()
+
+    def _save(self) -> None:
+        try:
+            entries = self._json(self.current)
+            if len(entries) > SCAN_CACHE_MAX_BYTES:
+                return
+            header = self._json({
+                "schemaVersion": SCAN_CACHE_SCHEMA,
+                "versionKey": self.version,
+                "entriesHash": hashlib.sha256(entries).hexdigest(),
+            })
+            body_start = header[:-1] + b',"entries":'
+            if len(body_start) + len(entries) + 1 > SCAN_CACHE_MAX_BYTES:
+                return
+
+            directory_fd = _open_state_directory(self.root, create=True)
+            temporary = ".scan-cache-" + uuid.uuid4().hex
+            try:
+                fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o600, dir_fd=directory_fd)
+                try:
+                    with os.fdopen(fd, "wb") as file:
+                        os.fchmod(file.fileno(), 0o600)
+                        file.write(body_start)
+                        file.write(entries)
+                        file.write(b"}")
+                    os.replace(temporary, SCAN_CACHE_NAME, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+                finally:
+                    try:
+                        os.unlink(temporary, dir_fd=directory_fd)
+                    except FileNotFoundError:
+                        pass
+            finally:
+                os.close(directory_fd)
+        except (OSError, ValueError, RecursionError):
+            # Caching is optional to collection, including on read-only filesystems.
+            pass
+
+    @staticmethod
+    def file_key(path: str) -> Optional[Tuple[str, List[int]]]:
+        realpath = os.path.realpath(path)
+        try:
+            info = os.stat(realpath)
+        except OSError:
+            return None
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        return realpath, [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+
+    def lookup(self, scanner: str, key: Optional[Tuple[str, List[int]]]) -> Any:
+        if key is not None:
+            path, fingerprint = key
+            cache_key = scanner + ":" + path
+            entry = self.previous.get(cache_key)
+            if isinstance(entry, dict) and entry.get("fingerprint") == fingerprint and isinstance(entry.get("buckets"), dict):
+                self.current[cache_key] = entry
+                return entry["buckets"]
+        return None
+
+    def store(self, scanner: str, path: str, key: Optional[Tuple[str, List[int]]], buckets: Any) -> None:
+        # A growing or replaced file may have been read successfully, but it
+        # must not be persisted against metadata from before the read.
+        if key is not None and self.file_key(path) == key:
+            realpath, fingerprint = key
+            self.current[scanner + ":" + realpath] = {"fingerprint": fingerprint, "buckets": buckets}
+
+
+def merge_window(target: Dict[str, Dict[str, Any]], source: Dict[str, Dict[str, Any]], valid_keys: Set[str]) -> None:
+    for key, bucket in source.items():
+        if key in valid_keys:
+            add_bucket(target, key, bucket["tokens"], bucket["requests"], bucket["costUSD"])
+
+
 def map_provider_id(raw: str) -> Optional[str]:
     lower = raw.lower()
     if "openai" in lower or "codex" in lower:
@@ -534,7 +678,9 @@ def _non_empty_model(raw: Any) -> Optional[str]:
     return None
 
 
-def scan_codex(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict[str, Dict[str, Any]]:
+def scan_codex(
+    home_path: str, cutoff_ts: float, valid_keys: Set[str], cache: Optional[ScanCache] = None,
+) -> Dict[str, Dict[str, Any]]:
     roots: List[str] = []
     codex_home = os.environ.get("CODEX_HOME", "").strip()
     if codex_home:
@@ -544,6 +690,11 @@ def scan_codex(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict[s
     buckets: Dict[str, Dict[str, Any]] = {}
 
     for file_path, _ in iter_files_by_ext(roots, ".jsonl", cutoff_ts):
+        cache_key = cache.file_key(file_path) if cache is not None else None
+        hit = cache.lookup("codex", cache_key) if cache is not None else None
+        if hit is not None:
+            merge_window(buckets, hit, valid_keys)
+            continue
         previous_total = 0
         current_model: Optional[str] = None
         file_buckets: Dict[str, Dict[str, Any]] = {}
@@ -608,8 +759,6 @@ def scan_codex(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict[s
                     if dt is None:
                         continue
                     key = dt.strftime("%Y-%m-%dT%H")
-                    if key not in valid_keys:
-                        continue
 
                     if last_tokens > 0:
                         est = estimate_usd(
@@ -624,7 +773,9 @@ def scan_codex(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict[s
                     add_bucket(file_buckets, key, delta, 1, cost)
         except OSError:
             continue
-        merge_buckets(buckets, file_buckets)
+        if cache is not None:
+            cache.store("codex", file_path, cache_key, file_buckets)
+        merge_window(buckets, file_buckets, valid_keys)
 
     return buckets
 
@@ -887,11 +1038,18 @@ def scan_opencode(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dic
     return output
 
 
-def scan_copilot(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict[str, Dict[str, Any]]:
+def scan_copilot(
+    home_path: str, cutoff_ts: float, valid_keys: Set[str], cache: Optional[ScanCache] = None,
+) -> Dict[str, Dict[str, Any]]:
     roots = [os.path.join(home_path, ".copilot", "session-state")]
     buckets: Dict[str, Dict[str, Any]] = {}
 
     for file_path, mtime in iter_files_by_ext(roots, ".jsonl", cutoff_ts):
+        cache_key = cache.file_key(file_path) if cache is not None else None
+        hit = cache.lookup("copilot", cache_key) if cache is not None else None
+        if hit is not None:
+            merge_window(buckets, hit, valid_keys)
+            continue
         fallback_dt = datetime.fromtimestamp(mtime, tz=timezone.utc)
         file_buckets: Dict[str, Dict[str, Any]] = {}
         try:
@@ -919,8 +1077,6 @@ def scan_copilot(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict
                         continue
                     dt = parse_iso8601(obj.get("timestamp")) or fallback_dt
                     key = dt.strftime("%Y-%m-%dT%H")
-                    if key not in valid_keys:
-                        continue
                     uncached_in = max(0, in_t - cache_read - cache_write)
                     cost = estimate_usd(
                         None,
@@ -933,16 +1089,26 @@ def scan_copilot(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict
                     add_bucket(file_buckets, key, total, 1, cost)
         except OSError:
             continue
-        merge_buckets(buckets, file_buckets)
+        if cache is not None:
+            cache.store("copilot", file_path, cache_key, file_buckets)
+        merge_window(buckets, file_buckets, valid_keys)
 
     return buckets
 
 
-def scan_pi_sessions(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict[str, Dict[str, Dict[str, Any]]]:
+def scan_pi_sessions(
+    home_path: str, cutoff_ts: float, valid_keys: Set[str], cache: Optional[ScanCache] = None,
+) -> Dict[str, Dict[str, Dict[str, Any]]]:
     roots = [os.path.join(home_path, ".pi", "agent", "sessions")]
     output: Dict[str, Dict[str, Dict[str, Any]]] = {}
 
     for file_path, mtime in iter_files_by_ext(roots, ".jsonl", cutoff_ts):
+        cache_key = cache.file_key(file_path) if cache is not None else None
+        hit = cache.lookup("pi_sessions", cache_key) if cache is not None else None
+        if hit is not None:
+            for provider, buckets in hit.items():
+                merge_window(output.setdefault(provider, {}), buckets, valid_keys)
+            continue
         file_buckets: Dict[str, Dict[str, Dict[str, Any]]] = {}
         fallback_dt = datetime.fromtimestamp(mtime, tz=timezone.utc)
         try:
@@ -1005,16 +1171,16 @@ def scan_pi_sessions(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> 
                         dt = fallback_dt
 
                     key = dt.strftime("%Y-%m-%dT%H")
-                    if key not in valid_keys:
-                        continue
                     prov_map = file_buckets.setdefault(provider, {})
                     add_bucket(prov_map, key, total, 1, cost_usd)
         except OSError:
             continue
+        if cache is not None:
+            cache.store("pi_sessions", file_path, cache_key, file_buckets)
         for provider, buckets in file_buckets.items():
-            merge_buckets(output.setdefault(provider, {}), buckets)
+            merge_window(output.setdefault(provider, {}), buckets, valid_keys)
 
-    return output
+    return {provider: buckets for provider, buckets in output.items() if buckets}
 
 
 def collect_all(
@@ -1023,6 +1189,7 @@ def collect_all(
     device_name: str,
     days: int = 31,
     now: Optional[datetime] = None,
+    cache: Optional[ScanCache] = None,
 ) -> Dict[str, Any]:
     if now is None:
         now = datetime.now(timezone.utc)
@@ -1042,10 +1209,10 @@ def collect_all(
     for prov, buckets in scan_opencode(home_path, cutoff_ts, valid_keys).items():
         merge_provider(prov, buckets)
     merge_provider("antigravity", scan_antigravity(home_path, cutoff_ts, valid_keys))
-    merge_provider("codex", scan_codex(home_path, cutoff_ts, valid_keys))
+    merge_provider("codex", scan_codex(home_path, cutoff_ts, valid_keys, cache))
     merge_provider("claude", scan_claude(home_path, cutoff_ts, valid_keys))
-    merge_provider("copilot", scan_copilot(home_path, cutoff_ts, valid_keys))
-    for prov, buckets in scan_pi_sessions(home_path, cutoff_ts, valid_keys).items():
+    merge_provider("copilot", scan_copilot(home_path, cutoff_ts, valid_keys, cache))
+    for prov, buckets in scan_pi_sessions(home_path, cutoff_ts, valid_keys, cache).items():
         merge_provider(prov, buckets)
 
     # Round cost floats neatly while pruning any zeroed entries.
@@ -1115,12 +1282,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (OSError, subprocess.SubprocessError) as error:
         parser.exit(70, f"Could not resolve a PowerNotch device ID: {error}\n")
 
-    snapshot = collect_all(
-        home_path=home_path,
-        device_id=device_id,
-        device_name=device_name,
-        days=max(1, args.days),
-    )
+    with ScanCache(home_path) as cache:
+        snapshot = collect_all(
+            home_path=home_path,
+            device_id=device_id,
+            device_name=device_name,
+            days=max(1, args.days),
+            cache=cache,
+        )
 
     print(json.dumps(snapshot, separators=(",", ":"), sort_keys=True, ensure_ascii=True, allow_nan=False))
     return 0

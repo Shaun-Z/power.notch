@@ -104,6 +104,27 @@ enum AIUsageRemoteSnapshotStore {
 }
 
 enum AIUsageSSHRunner {
+    // A short directory leaves room for both the OpenSSH connection hash and its bind suffix.
+    private static let controlDirectory = URL(fileURLWithPath: "/tmp/pn-ssh-\(getuid())", isDirectory: true)
+
+    private static func controlPath(for machineID: UUID) -> String? {
+        guard let path = AIUsageSSH.controlPath(in: controlDirectory.path, machineID: machineID) else { return nil }
+        do {
+            try AIUsageMultiDeviceSync.preparePrivateDirectory(controlDirectory)
+            return path
+        } catch {
+            return nil
+        }
+    }
+
+    static func closeMaster(target: String, machineID: UUID) async {
+        guard let path = controlPath(for: machineID),
+              let arguments = AIUsageSSH.closeArguments(for: target, controlPath: path) else { return }
+        _ = try? await SubprocessTimeoutRunner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/ssh"), arguments: arguments, timeout: .seconds(3)
+        )
+    }
+
     enum Result: Sendable {
         case snapshot(Data, AIUsageDeviceSyncSnapshot)
         case failure(FailedPull)
@@ -122,7 +143,7 @@ enum AIUsageSSHRunner {
         case stderr(Data)
     }
 
-    static func pull(target: String) async -> Result {
+    static func pull(target: String, machineID: UUID) async -> Result {
         func failed(
             exitCode: Int32? = nil,
             diagnostics: Data = Data(),
@@ -139,7 +160,7 @@ enum AIUsageSSHRunner {
             ))
         }
 
-        guard let arguments = AIUsageSSH.arguments(for: target) else {
+        guard let arguments = AIUsageSSH.arguments(for: target, controlPath: controlPath(for: machineID)) else {
             return failed(messageOverride: "Enter a valid SSH host, alias, or user@host.")
         }
         guard let scriptURL = Bundle.main.url(forResource: "powernotch-usage-sync", withExtension: "py"),

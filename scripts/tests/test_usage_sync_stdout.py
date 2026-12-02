@@ -49,6 +49,9 @@ class PowerNotchUsageSyncStdoutTests(unittest.TestCase):
         as a "newly written file" in the after-snapshot. Anchor requires strict tree equality, so preparation is
         explicit and happens first."""
         (fake_home / "tmp").mkdir(parents=True, exist_ok=True)
+        # TASK-020: the collector now writes an incremental scan cache under $XDG_STATE_HOME. Pointing it inside the
+        # fake HOME keeps the tree snapshot meaningful AND keeps the real ~/.local/state untouched.
+        (fake_home / "xdg-state").mkdir(parents=True, exist_ok=True)
 
     def run_piped(self, fake_home: Path, extra_args: list[str] | None = None) -> subprocess.CompletedProcess:
         """Run the collector the way the hub does: script on stdin, no `__file__`."""
@@ -63,6 +66,7 @@ class PowerNotchUsageSyncStdoutTests(unittest.TestCase):
             # "no files written" assertion would fail for a reason that cannot happen over SSH.
             # The Swift suite pins this same export on the production constant.
             "PYTHONDONTWRITEBYTECODE": "1",
+            "XDG_STATE_HOME": str(fake_home / "xdg-state"),
         }
         with SCRIPT_PATH.open("rb") as handle:
             return subprocess.run(
@@ -97,7 +101,12 @@ class PowerNotchUsageSyncStdoutTests(unittest.TestCase):
             self.assertNotIn("Traceback", stderr, stderr[-2000:])
             self.assertEqual(result.returncode, 0, stderr[-2000:])
 
-    def test_writes_no_files(self) -> None:
+    def test_writes_no_files_when_no_provider_is_cacheable(self) -> None:
+        """TASK-020 narrowed this contract: the scan cache is the only permitted write.
+
+        This home holds a single Claude transcript, and Claude is intentionally uncached, so no cache entry can be
+        produced and the tree must be byte-for-byte unchanged. `test_scan_cache.py` covers the other half -- that
+        with a cacheable provider present the cache is the ONLY new file."""
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             (home / ".claude" / "projects" / "demo").mkdir(parents=True)
