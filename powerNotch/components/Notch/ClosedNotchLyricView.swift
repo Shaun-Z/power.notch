@@ -78,6 +78,7 @@ struct NotchUnifiedLyricOverlay: View {
     let showOpenLyrics: Bool
     let showBottomEdgeOpenLyrics: Bool
     @Environment(\.notchGlassInk) private var ink
+    @Environment(\.notchPlaybackEffectsVisible) private var playbackEffectsVisible
     @Default(.mediaColorStyle) private var mediaColorStyle
     @Default(.customMediaColorData) private var customMediaColorData
     let isLiquidGlass: Bool
@@ -85,6 +86,7 @@ struct NotchUnifiedLyricOverlay: View {
     var isClosedInlineInNotch: Bool = false
     var topOffset: CGFloat = 0
 
+    @State private var displayedLine = ""
     @State private var settledClosedRect: CGRect = .zero
     @State private var settledOpenRect: CGRect = .zero
     @State private var lastValidRect: CGRect = .zero
@@ -143,26 +145,25 @@ struct NotchUnifiedLyricOverlay: View {
     }
 
     private var isVisible: Bool {
+        guard playbackEffectsVisible, musicManager.isPlaying else { return false }
         switch displayMode {
         case .closed:
             return showClosedLyrics
         case .openHome:
-            return showOpenLyrics && musicManager.isPlaying
+            return showOpenLyrics
         case .openBottomEdge:
             return showBottomEdgeOpenLyrics
         }
     }
 
     private var closedLyricColor: Color {
-        switch mediaColorStyle {
-        case .systemDefault:
-            return .white
-        case .albumArt:
-            return Color(nsColor: musicManager.avgColor).ensureMinimumBrightness(factor: 0.85)
-        case .custom:
-            let custom = MediaColorStyle.resolvedCustomNSColor(from: customMediaColorData)
-            return Color(nsColor: custom).ensureMinimumBrightness(factor: 0.85)
-        }
+        let style = NotchLyricColor.Style(rawValue: mediaColorStyle.rawValue) ?? .systemDefault
+        let color = NotchLyricColor.resolve(
+            style: style, customData: customMediaColorData, albumColor: musicManager.avgColor,
+            fallbackColor: style == .custom ? .effectiveAccent : .white
+        )
+        return style == .systemDefault ? Color(nsColor: color)
+            : Color(nsColor: color).ensureMinimumBrightness(factor: 0.85)
     }
 
     private var openLyricColor: Color {
@@ -224,7 +225,7 @@ struct NotchUnifiedLyricOverlay: View {
 
         Group {
             if targetRect.width > 0 && targetRect.height > 0 {
-                lyricFlightTimeline(
+                lyricFlightContent(
                     targetRect: targetRect,
                     targetInlineProgress: targetInlineProgress,
                     flightAnimation: flightAnim
@@ -334,55 +335,68 @@ struct NotchUnifiedLyricOverlay: View {
         hasMounted = false
     }
 
-    private func lyricFlightTimeline(
+    private func lyricFlightContent(
         targetRect: CGRect,
         targetInlineProgress: CGFloat,
         flightAnimation: Animation?
     ) -> some View {
-        // The overlay stays mounted to retain its flight endpoints. Pause its clock
-        // when transparent so an idle notch does not recompute its layout every 100 ms.
-        TimelineView(.animation(minimumInterval: 0.1, paused: !isVisible)) { timeline in
-            let line = currentLyricLine(at: timeline.date)
-            let isPersian = containsPersianCharacters(line)
-            let baseFontSize = NSFont.preferredFont(forTextStyle: .subheadline).pointSize
-            let adaptiveFontSize: CGFloat = (!isOpen && isClosedInlineInNotch && targetRect.height > 0 && targetRect.height < 20)
-                ? max(8.5, targetRect.height * 0.56)
-                : baseFontSize
-            let font: Font = isPersian
-                ? .custom("Vazirmatn-Regular", size: adaptiveFontSize)
-                : .system(size: adaptiveFontSize)
-            let activeContainerWidth = targetRect.width
-            let isOverflowing = measuredTextWidth > activeContainerWidth + 2
-            let needsInlineMarquee = isInlineOpen && isOverflowing
-            let needsClosedScroll = !isInlineOpen && isOverflowing
+        let line = displayedLine
+        let isPersian = containsPersianCharacters(line)
+        let baseFontSize = NSFont.preferredFont(forTextStyle: .subheadline).pointSize
+        let adaptiveFontSize: CGFloat = (!isOpen && isClosedInlineInNotch && targetRect.height > 0 && targetRect.height < 20)
+            ? max(8.5, targetRect.height * 0.56)
+            : baseFontSize
+        let font: Font = isPersian
+            ? .custom("Vazirmatn-Regular", size: adaptiveFontSize)
+            : .system(size: adaptiveFontSize)
+        let activeContainerWidth = targetRect.width
+        let isOverflowing = measuredTextWidth > activeContainerWidth + 2
+        let needsInlineMarquee = isInlineOpen && isOverflowing
+        let needsClosedScroll = !isInlineOpen && isOverflowing
+        let color = isInlineOpen ? openLyricColor : closedLyricColor
 
-            NotchLyricFlightView(
-                rect: targetRect,
-                inlineProgress: targetInlineProgress,
-                measuredTextWidth: measuredTextWidth,
-                needsInlineMarquee: needsInlineMarquee,
-                needsClosedScroll: needsClosedScroll,
-                scrollPhase: scrollPhase,
-                marqueeOffset: marqueeOffset
-            ) {
-                ZStack(alignment: .leading) {
-                    lyricTextView(line: line, font: font, needsMarquee: isOverflowing)
-                        .overlay(alignment: .leading) {
-                            if needsInlineMarquee {
-                                lyricTextView(line: line, font: font, needsMarquee: true)
-                                    .offset(x: measuredTextWidth + 24)
-                            }
+        return NotchLyricFlightView(
+            rect: targetRect,
+            inlineProgress: targetInlineProgress,
+            measuredTextWidth: measuredTextWidth,
+            needsInlineMarquee: needsInlineMarquee,
+            needsClosedScroll: needsClosedScroll,
+            scrollPhase: scrollPhase,
+            marqueeOffset: marqueeOffset
+        ) {
+            ZStack(alignment: .leading) {
+                lyricTextView(line: line, font: font, color: color, needsMarquee: isOverflowing)
+                    .overlay(alignment: .leading) {
+                        if needsInlineMarquee {
+                            lyricTextView(line: line, font: font, color: color, needsMarquee: true)
+                                .offset(x: measuredTextWidth + 24)
                         }
-                }
+                    }
             }
-            .animation(flightAnimation, value: targetRect)
-            .animation(flightAnimation, value: targetInlineProgress)
-            .background {
-                lyricWidthMeasurement(
-                    line: line,
-                    font: font,
-                    containerWidth: activeContainerWidth
-                )
+        }
+        .animation(flightAnimation, value: targetRect)
+        .animation(flightAnimation, value: targetInlineProgress)
+        .background {
+            lyricWidthMeasurement(
+                line: line,
+                font: font,
+                containerWidth: activeContainerWidth
+            )
+        }
+        .task(id: [isVisible, isInlineOpen]) {
+            guard let interval = NotchPlaybackPolicy.frameInterval(
+                isPlaying: musicManager.isPlaying, isVisible: isVisible, isScreenLocked: false,
+                notchOpen: isOpen, feature: .lyrics
+            ) else { return }
+            // Poll playback without invalidating SwiftUI on ticks where the text is unchanged.
+            while !Task.isCancelled {
+                let line = currentLyricLine(at: Date())
+                if displayedLine != line { displayedLine = line }
+                do {
+                    try await Task.sleep(for: .seconds(interval))
+                } catch {
+                    return
+                }
             }
         }
     }
@@ -463,10 +477,10 @@ struct NotchUnifiedLyricOverlay: View {
     }
 
     @ViewBuilder
-    private func lyricTextView(line: String, font: Font, needsMarquee: Bool) -> some View {
+    private func lyricTextView(line: String, font: Font, color: Color, needsMarquee: Bool) -> some View {
         Text(line)
             .font(font)
-            .foregroundColor(isInlineOpen ? openLyricColor : closedLyricColor)
+            .foregroundColor(color)
             .animation(.easeOut(duration: 0.24), value: isInlineOpen)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -717,58 +731,5 @@ private struct NotchLyricFlightView<Content: View>: View, Animatable {
                 y: 0
             )
             .position(x: midX, y: midY)
-    }
-}
-
-struct ClosedNotchLyricView: View {
-    @ObservedObject var musicManager = MusicManager.shared
-    @Default(.mediaColorStyle) private var mediaColorStyle
-    @Default(.customMediaColorData) private var customMediaColorData
-
-    private var lyricColor: Color {
-        switch mediaColorStyle {
-        case .systemDefault:
-            return .white
-        case .albumArt:
-            return Color(nsColor: musicManager.avgColor).ensureMinimumBrightness(factor: 0.85)
-        case .custom:
-            let custom = MediaColorStyle.resolvedCustomNSColor(from: customMediaColorData)
-            return Color(nsColor: custom).ensureMinimumBrightness(factor: 0.85)
-        }
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            TimelineView(.periodic(from: .now, by: 0.1)) { timeline in
-                let elapsed = musicManager.estimatedPlaybackPosition(at: timeline.date)
-                let hasSynced = !musicManager.syncedLyrics.isEmpty
-                let currentLine = hasSynced ? musicManager.lyricLine(at: elapsed) : plainLyricLine(at: timeline.date)
-
-                Text(currentLine)
-                    .font(.subheadline)
-                    .foregroundColor(lyricColor)
-                    .shadow(color: .black.opacity(0.8), radius: 1, x: 0, y: 1)
-                    .shadow(color: .black.opacity(0.5), radius: 3, x: 0, y: 0)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                    .id(currentLine)
-                    .transition(.opacity)
-                    .animation(.easeInOut(duration: hasSynced ? 0.3 : 0.5), value: currentLine)
-            }
-        }
-        .padding(.horizontal, 12)
-    }
-
-    /// For plain lyrics: split into lines and cycle every ~6 seconds
-    private func plainLyricLine(at date: Date) -> String {
-        if musicManager.isFetchingLyrics { return "" }
-        let plain = musicManager.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !plain.isEmpty else { return "" }
-        let lines = plain.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        guard !lines.isEmpty else { return "" }
-        let secondsSinceRef = date.timeIntervalSinceReferenceDate
-        let index = Int(secondsSinceRef / 6.0) % lines.count
-        return lines[index]
     }
 }

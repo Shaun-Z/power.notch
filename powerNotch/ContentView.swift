@@ -13,6 +13,10 @@ import KeyboardShortcuts
 import SwiftUI
 import SwiftUIIntrospect
 
+extension EnvironmentValues {
+    @Entry var notchPlaybackEffectsVisible = true
+}
+
 @MainActor
 struct ContentView: View {
     @EnvironmentObject var vm: BoringViewModel
@@ -28,6 +32,7 @@ struct ContentView: View {
     @State private var anyDropDebounceTask: Task<Void, Never>?
 
     @State private var gestureProgress: CGFloat = .zero
+    @State private var displaysAreAsleep = false
     @State private var closedAIUsageRightWingWidth: CGFloat = 0
     @State private var isAIUsageFlightTransitioning: Bool = false
     @State private var settledAIUsageFlightOpen: Bool = false
@@ -535,7 +540,12 @@ struct ContentView: View {
         }()
         
         let isNotchVisible = vm.notchState == .open || vm.effectiveClosedNotchHeight > 0
-        let showFluidRim = shouldShowFluidMusicRim && isNotchVisible
+        let playbackSurfaceVisible = isNotchVisible && (vm.notchState == .open || !vm.hideOnClosed) && !displaysAreAsleep
+        let playbackEffectsVisible = playbackSurfaceVisible && !coordinator.isScreenLocked
+        let showFluidRim = NotchPlaybackPolicy.frameInterval(
+            isPlaying: shouldShowFluidMusicRim, isVisible: playbackSurfaceVisible,
+            isScreenLocked: coordinator.isScreenLocked, notchOpen: vm.notchState == .open, feature: .rim
+        ) != nil
         let showBaseGlassRim = liquidGlassNotch && isNotchVisible && !showFluidRim
 
         // Unified open insets: both Hanging Notch and Dynamic Island share identical inner
@@ -799,8 +809,15 @@ struct ContentView: View {
         .background(dragDetector)
         .preferredColorScheme(.dark)
         .environment(\.notchGlassInk, notchInk)
+        .environment(\.notchPlaybackEffectsVisible, playbackEffectsVisible)
         .environment(\.showNativeAIUsageRings, flightVisibility.showNativeRings)
         .environmentObject(vm)
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in
+            displaysAreAsleep = true
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidWakeNotification)) { _ in
+            displaysAreAsleep = false
+        }
         .onAppear {
             settledAIUsageFlightOpen = (vm.notchState == .open)
             settledAIUsageOpenTab = coordinator.currentView

@@ -137,6 +137,7 @@ struct AlbumArtView: View {
 
 struct MusicControlsView: View {
     @Environment(\.notchGlassInk) private var ink
+    @Environment(\.notchPlaybackEffectsVisible) private var playbackEffectsVisible
     @ObservedObject var musicManager = MusicManager.shared
         @EnvironmentObject var vm: BoringViewModel
         @ObservedObject var webcamManager = WebcamManager.shared
@@ -198,7 +199,12 @@ struct MusicControlsView: View {
     }
 
     private var musicSlider: some View {
-        TimelineView(.animation(minimumInterval: musicManager.playbackRate > 0 ? 0.1 : nil)) { timeline in
+        let interval = NotchPlaybackPolicy.frameInterval(
+            isPlaying: musicManager.isPlaying && musicManager.playbackRate > 0,
+            isVisible: playbackEffectsVisible, isScreenLocked: false,
+            notchOpen: vm.notchState == .open, feature: .slider
+        )
+        return TimelineView(.animation(minimumInterval: interval, paused: interval == nil)) { timeline in
             MusicSliderView(
                 sliderValue: $sliderValue,
                 duration: $musicManager.songDuration,
@@ -533,10 +539,17 @@ struct MusicSliderView: View {
             .foregroundColor(ink.secondary(0.65))
             .font(.caption)
         }
-        .onChange(of: currentDate) {
-           guard !dragging, timestampDate.timeIntervalSince(lastDragged) > -1 else { return }
-            sliderValue = MusicManager.shared.estimatedPlaybackPosition(at: currentDate)
+        .onChange(of: currentDate, initial: true) { _, date in
+            updatePlaybackPosition(at: date)
         }
+        .onChange(of: timestampDate) { _, _ in
+            updatePlaybackPosition(at: Date())
+        }
+    }
+
+    private func updatePlaybackPosition(at date: Date) {
+        guard !dragging, timestampDate.timeIntervalSince(lastDragged) > -1 else { return }
+        sliderValue = MusicManager.shared.estimatedPlaybackPosition(at: date)
     }
 
     func timeString(from seconds: Double) -> String {
