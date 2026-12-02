@@ -35,6 +35,7 @@ struct ContentView: View {
     @State private var aiUsageFlightResetTask: Task<Void, Never>?
     @State private var aiUsageFlightHasClosedAnchor: Bool = false
     @State private var aiUsageFlightHasOpenAnchor: Bool = false
+    @State private var aiUsageFlightEligibility = NotchAIUsageFlightEligibility()
 
     @Namespace var albumArtNamespace
 
@@ -522,6 +523,10 @@ struct ContentView: View {
     }
 
     var body: some View {
+        let flightVisibility = AIUsageFlightTargetResolver.visibility(
+            isFlightActive: isAIUsageFlightActive,
+            hasRenderableTarget: aiUsageFlightEligibility.canRender(isOpen: vm.notchState == .open)
+        )
         // Calculate scale based on gesture progress only
         let gestureScale: CGFloat = {
             guard gestureProgress != 0 else { return 1.0 }
@@ -756,9 +761,11 @@ struct ContentView: View {
                     isOpen: vm.notchState == .open,
                     isAIUsageTab: (vm.notchState == .open ? coordinator.currentView : settledAIUsageOpenTab) == .aiUsage,
                     isFlightActive: isAIUsageFlightActive,
+                    visibility: flightVisibility,
                     gestureProgress: gestureProgress,
                     hasClosedAnchor: $aiUsageFlightHasClosedAnchor,
-                    hasOpenAnchor: $aiUsageFlightHasOpenAnchor
+                    hasOpenAnchor: $aiUsageFlightHasOpenAnchor,
+                    eligibility: $aiUsageFlightEligibility
                 )
             }
             .frame(width: windowSize.width, height: windowSize.height, alignment: .top)
@@ -792,7 +799,7 @@ struct ContentView: View {
         .background(dragDetector)
         .preferredColorScheme(.dark)
         .environment(\.notchGlassInk, notchInk)
-        .environment(\.isAIUsageFlightActive, isAIUsageFlightActive)
+        .environment(\.showNativeAIUsageRings, flightVisibility.showNativeRings)
         .environmentObject(vm)
         .onAppear {
             settledAIUsageFlightOpen = (vm.notchState == .open)

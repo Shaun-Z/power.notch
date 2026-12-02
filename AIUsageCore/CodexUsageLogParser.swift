@@ -4,20 +4,45 @@ enum CodexUsageLogParser {
     /// Cumulative counters belong to a session, but increments belong to the event's day.
     /// Consume counters even for events outside the requested range to establish the baseline.
     static func dailyBuckets(in text: String, validKeys: Set<String>, formatter: DateFormatter) -> [String: AIUsageDailyBucket] {
+        dailyBuckets(validKeys: validKeys, formatter: formatter) { consume in
+            for line in AIUsageLogInput.lines(in: text) {
+                guard !Task.isCancelled else { return }
+                consume(String(line))
+            }
+        }
+    }
+
+    static func dailyBuckets(inFile url: URL, validKeys: Set<String>, formatter: DateFormatter) throws -> [String: AIUsageDailyBucket] {
+        try dailyBuckets(validKeys: validKeys, formatter: formatter) { consume in
+            try AIUsageLogLineReader.forEachLine(in: url, consume)
+        }
+    }
+
+    private static func dailyBuckets(
+        validKeys: Set<String>,
+        formatter: DateFormatter,
+        read: ((String) -> Void) throws -> Void
+    ) rethrows -> [String: AIUsageDailyBucket] {
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let plain = ISO8601DateFormatter()
         var previousTotal: Int64 = 0
         var currentModel: String?
+        var currentRate = AIUsageModelPricing.defaultFallbackRate
+        func useModel(_ candidate: String) {
+            guard currentModel != candidate else { return }
+            currentModel = candidate
+            currentRate = AIUsageModelPricing.rate(for: candidate)
+        }
         var buckets: [String: AIUsageDailyBucket] = [:]
 
-        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+        try read { line in
             let hasTokenCount = line.contains("token_count")
             let hasModelContext = line.contains("turn_context") || line.contains("\"model\"")
             guard hasTokenCount || hasModelContext,
                   let data = line.data(using: .utf8),
                   let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            else { continue }
+            else { return }
 
             let payload = event["payload"] as? [String: Any]
             let eventType = event["type"] as? String
@@ -28,7 +53,7 @@ enum CodexUsageLogParser {
                     ?? nonEmptyModel((payload?["info"] as? [String: Any])?["model"])
                     ?? nonEmptyModel(event["model"])
                 if let candidateModel {
-                    currentModel = candidateModel
+                    useModel(candidateModel)
                 }
             }
 
@@ -36,49 +61,50 @@ enum CodexUsageLogParser {
                   let payload,
                   payloadType == "token_count",
                   let info = payload["info"] as? [String: Any]
-            else { continue }
+            else { return }
 
             if let eventModel = nonEmptyModel(info["model"]) ?? nonEmptyModel(payload["model"]) {
-                currentModel = eventModel
+                useModel(eventModel)
             }
 
             let last = info["last_token_usage"] as? [String: Any]
-            let input = count(last?["input_tokens"])
-            let cached = min(input, count(last?["cached_input_tokens"]))
-            let output = count(last?["output_tokens"])
-            let lastTokens = max(count(last?["total_tokens"]), input + output)
+            let input = AIUsageLogInput.tokenCount(last?["input_tokens"])
+            let cached = min(input, AIUsageLogInput.tokenCount(last?["cached_input_tokens"]))
+            let output = AIUsageLogInput.tokenCount(last?["output_tokens"])
+            let lastTokens = max(AIUsageLogInput.tokenCount(last?["total_tokens"]), input + output)
             let delta: Int64
-            if let total = info["total_token_usage"] as? [String: Any], total["total_tokens"] != nil {
-                let current = count(total["total_tokens"])
+            if let total = info["total_token_usage"] as? [String: Any],
+               let rawCurrent = total["total_tokens"], !(rawCurrent is NSNull) {
+                let current = AIUsageLogInput.tokenCount(rawCurrent)
                 // A counter reset (e.g. compaction) starts a new baseline.
                 delta = current >= previousTotal ? current - previousTotal : (last == nil ? current : lastTokens)
                 previousTotal = current
             } else {
                 delta = lastTokens
-                previousTotal += delta
+                previousTotal = AIUsageDailyBucket.saturatingAdd(previousTotal, delta)
             }
             guard delta > 0,
                   let timestamp = event["timestamp"] as? String,
                   let date = fractional.date(from: timestamp) ?? plain.date(from: timestamp)
-            else { continue }
+            else { return }
             let day = formatter.string(from: date)
-            guard validKeys.contains(day) else { continue }
+            guard validKeys.contains(day) else { return }
 
             var bucket = buckets[day] ?? AIUsageDailyBucket()
-            bucket.tokens += delta
-            bucket.requests += 1
+            let cost: Double
             if lastTokens > 0 {
                 // Reasoning output is a subset of output_tokens, not an extra charge.
                 let estimate = AIUsageModelPricing.estimateUSD(
-                    model: currentModel,
+                    rate: currentRate,
                     uncachedInput: input - cached,
                     cachedInput: cached,
                     output: output
                 )
-                bucket.cost += estimate * Double(delta) / Double(lastTokens)
+                cost = estimate * Double(delta) / Double(lastTokens)
             } else {
-                bucket.cost += Double(delta) / 1_000_000 * 1.60
+                cost = Double(delta) / 1_000_000 * 1.60
             }
+            bucket.add(tokens: delta, requests: 1, costUSD: cost)
             buckets[day] = bucket
         }
         return buckets
@@ -88,10 +114,5 @@ enum CodexUsageLogParser {
         guard let str = raw as? String else { return nil }
         let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
-    }
-
-    private static func count(_ value: Any?) -> Int64 {
-        guard let number = value as? NSNumber else { return 0 }
-        return max(0, number.int64Value)
     }
 }

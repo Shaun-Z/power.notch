@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import Defaults
 import Foundation
 import SwiftUI
 import WidgetKit
@@ -26,6 +27,13 @@ enum AIUsageWidgetSync {
         showRemainingPercent: Bool,
         hideAccountEmails: Bool
     ) {
+        let opaqueIDSalt: String? = {
+            guard !deviceHistories.isEmpty else { return nil }
+            if let saved = Defaults[.aiUsageWidgetDeviceIDSalt] { return saved }
+            let salt = UUID().uuidString
+            Defaults[.aiUsageWidgetDeviceIDSalt] = salt
+            return salt
+        }()
         let pages: [AIUsageWidgetProviderPage] = enabledProviders.map { provider in
             let snap = snapshots[provider]
             let accentRGB = rgbComponents(for: provider.accentColor)
@@ -101,7 +109,9 @@ enum AIUsageWidgetSync {
                 hourlyHistory: hourlyHistory,
                 costCurrencySymbol: currencySymbol,
                 deviceHistories: deviceHistories[provider].map {
-                    AIUsageWidgetDeviceSelection.labeledHistories($0, hideDeviceNames: hideAccountEmails)
+                    AIUsageWidgetDeviceSelection.labeledHistories(
+                        $0, hideDeviceNames: hideAccountEmails, opaqueIDSalt: opaqueIDSalt
+                    )
                 }
             )
         }

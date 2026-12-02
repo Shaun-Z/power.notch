@@ -10,6 +10,11 @@ let package = Package(
         .target(name: "MediaCore", path: "MediaCore"),
         .testTarget(name: "MediaCoreTests", dependencies: ["MediaCore"], path: "Tests/MediaCoreTests"),
         .target(name: "AIUsageCore", path: "AIUsageCore"),
-        .testTarget(name: "AIUsageCoreTests", dependencies: ["AIUsageCore"], path: "Tests/AIUsageCoreTests")
+        .testTarget(
+            name: "AIUsageCoreTests",
+            dependencies: ["AIUsageCore"],
+            path: "Tests/AIUsageCoreTests",
+            exclude: ["Fixtures"]
+        )
     ]
 )

@@ -1743,18 +1743,10 @@ private enum AIUsageWidgetPreviewFixtures {
     }
 
     static func makeHourlyHistory(referenceDate: Date) -> [AIUsageWidgetDailyPoint] {
-        let cal = Calendar.current
-        let df = DateFormatter()
-        df.calendar = Calendar(identifier: .gregorian)
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.timeZone = .current
-        df.dateFormat = "yyyy-MM-dd'T'HH"
-
-        return (0..<24).reversed().enumerated().compactMap { idx, offset in
-            guard let date = cal.date(byAdding: .hour, value: -offset, to: referenceDate) else { return nil }
+        AIUsageTrendWindow.absoluteHourKeys(now: referenceDate).enumerated().map { idx, key in
             let wave = max(0.05, 0.45 + 0.4 * sin(Double(idx) * 0.42))
             return AIUsageWidgetDailyPoint(
-                dayKey: df.string(from: date),
+                dayKey: key,
                 tokens: Int64((1_800_000 * wave).rounded()),
                 cost: (1.9 * wave * 100).rounded() / 100,
                 requests: max(1, Int((42 * wave).rounded()))

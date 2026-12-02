@@ -21,6 +21,9 @@ from pathlib import Path
 import re
 import socket
 import sqlite3
+import stat
+import subprocess
+import uuid
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 import urllib.parse
 
@@ -56,24 +59,89 @@ def default_device_name() -> str:
     return host or "linux-host"
 
 
-def default_device_id(device_name: str) -> str:
+def _persistent_linux_device_id(state_home: str) -> str:
+    directory = Path(state_home) / "powernotch"
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if os.fstat(directory_fd).st_uid != os.getuid():
+            raise OSError("PowerNotch state directory must belong to the current user")
+        os.fchmod(directory_fd, 0o700)
+
+        def read_id() -> str:
+            fd = os.open("device-id", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+            with os.fdopen(fd, "rb") as file:
+                metadata = os.fstat(file.fileno())
+                if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid():
+                    raise OSError("PowerNotch device ID must be a regular file owned by the current user")
+                value = file.read(80).strip().decode("ascii", errors="replace")
+                if not re.fullmatch(r"linux-[0-9a-f]{32}", value):
+                    raise OSError("Invalid persisted PowerNotch device ID")
+                if stat.S_IMODE(metadata.st_mode) != 0o600:
+                    os.fchmod(file.fileno(), 0o600)
+                return value
+
+        try:
+            return read_id()
+        except FileNotFoundError:
+            pass
+
+        value = "linux-" + uuid.uuid4().hex
+        temporary = ".device-id-" + uuid.uuid4().hex
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory_fd)
+        try:
+            with os.fdopen(fd, "wb") as file:
+                os.fchmod(file.fileno(), 0o600)
+                file.write((value + "\n").encode("ascii"))
+            try:
+                # Publish a complete value without replacing the winner of a concurrent run.
+                os.link(temporary, "device-id", src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+            except FileExistsError:
+                return read_id()
+            return value
+        finally:
+            os.unlink(temporary, dir_fd=directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
+def _mac_device_id() -> str:
+    # The SSH command on macOS reads the app export. Match the app for standalone CLI runs.
+    output = subprocess.check_output(
+        ["/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice"], timeout=5,
+        stderr=subprocess.DEVNULL,
+    )
+    match = re.search(rb'"IOPlatformUUID"\s*=\s*"([^"]+)"', output)
+    if not match:
+        raise OSError("Could not determine this Mac’s hardware UUID; supply --device-id")
+    return "mac-" + hashlib.sha256(match.group(1).strip().lower()).hexdigest()[:32]
+
+
+def default_device_id(
+    home_path: str, machine_id_paths: Optional[Iterable[str]] = None, *, state_home: Optional[str] = None
+) -> str:
     env_id = os.environ.get("POWERNOTCH_DEVICE_ID", "").strip()
     if env_id:
         return sanitize_device_id(env_id)
-    machine_seed = ""
-    for candidate in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+    machine_id_file = os.environ.get("POWERNOTCH_MACHINE_ID_FILE")
+    if machine_id_paths is None and machine_id_file:
+        machine_id_paths = (machine_id_file,)
+    if machine_id_paths is None and sys.platform == "darwin":
+        return _mac_device_id()
+
+    candidates = machine_id_paths if machine_id_paths is not None else ("/etc/machine-id", "/var/lib/dbus/machine-id")
+    for candidate in candidates:
         try:
-            with open(candidate, "r", encoding="utf-8") as f:
-                machine_seed = f.read().strip()
-                if machine_seed:
-                    break
+            seed = Path(candidate).read_bytes().strip()
         except OSError:
             continue
-    if not machine_seed:
-        machine_seed = f"{sys.platform}:{device_name}"
-    digest = hashlib.sha256(machine_seed.encode("utf-8")).hexdigest()[:8]
-    prefix = "mac" if sys.platform == "darwin" else "linux"
-    return sanitize_device_id(f"{prefix}-{device_name}-{digest}")
+        if seed:
+            return "linux-" + hashlib.sha256(seed).hexdigest()[:16]
+
+    state_root = state_home if state_home is not None else os.environ.get("XDG_STATE_HOME", "")
+    if not os.path.isabs(state_root):
+        state_root = os.path.join(home_path, ".local", "state")
+    return _persistent_linux_device_id(state_root)
 
 
 def current_platform_name() -> str:
@@ -114,21 +182,40 @@ def utc_hour_keys(days: int = 31, now: Optional[datetime] = None) -> List[str]:
     ]
 
 
+TOKEN_FIELD_LIMIT = 1_000_000_000_000
+COUNTER_LIMIT = (1 << 63) - 1
+
+
 def to_int(value: Any) -> int:
-    if isinstance(value, bool):
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not value > 0:
         return 0
-    if isinstance(value, (int, float)):
-        return max(0, int(value))
-    return 0
+    return int(min(value, TOKEN_FIELD_LIMIT))
 
 
 def to_float(value: Any) -> float:
-    if isinstance(value, bool):
-        return 0.0
-    if isinstance(value, (int, float)):
-        v = float(value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            v = float(value)
+        except OverflowError:
+            return 0.0
         return v if v == v and abs(v) != float("inf") else 0.0
     return 0.0
+
+
+def _reject_json_constant(raw: str) -> Any:
+    raise ValueError(f"{raw} is not a JSON number")
+
+
+def _parse_json_float(raw: str) -> float:
+    value = float(raw)
+    # Foundation rejects positive exponents beyond the representable range.
+    if value == float("inf"):
+        raise ValueError("JSON number exceeds the representable range")
+    return value
+
+
+def _load_log_json(line: str) -> Any:
+    return json.loads(line, parse_float=_parse_json_float, parse_constant=_reject_json_constant)
 
 
 def model_rate(model: Optional[str]) -> Tuple[float, float, float, float, float]:
@@ -243,10 +330,15 @@ def add_bucket(
     if entry is None:
         entry = {"tokens": 0, "requests": 0, "costUSD": 0.0}
         buckets[key] = entry
-    entry["tokens"] += max(0, tokens)
-    entry["requests"] += max(0, requests)
+    entry["tokens"] = min(COUNTER_LIMIT, entry["tokens"] + max(0, tokens))
+    entry["requests"] = min(COUNTER_LIMIT, entry["requests"] + max(0, requests))
     if cost_usd == cost_usd and cost_usd > 0:
-        entry["costUSD"] += cost_usd
+        entry["costUSD"] = min(sys.float_info.max, entry["costUSD"] + cost_usd)
+
+
+def merge_buckets(target: Dict[str, Dict[str, Any]], source: Dict[str, Dict[str, Any]]) -> None:
+    for key, bucket in source.items():
+        add_bucket(target, key, bucket["tokens"], bucket["requests"], bucket["costUSD"])
 
 
 def map_provider_id(raw: str) -> Optional[str]:
@@ -325,7 +417,16 @@ def scan_claude(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict[
     records: Dict[str, Dict[str, Any]] = {}
     anon_counter = 0
 
+    def keep_preferred(target: Dict[str, Dict[str, Any]], key: str, candidate: Dict[str, Any]) -> None:
+        existing = target.get(key)
+        if existing is None or (candidate["out"], candidate["total"], candidate["dt"]) > (
+            existing["out"], existing["total"], existing["dt"]
+        ):
+            target[key] = candidate
+
     for file_path, mtime in iter_files_by_ext(roots, ".jsonl", cutoff_ts):
+        file_records: Dict[str, Dict[str, Any]] = {}
+        file_anon_counter = anon_counter
         fallback_dt = datetime.fromtimestamp(mtime, tz=timezone.utc)
         try:
             with open(file_path, "r", encoding="utf-8", errors="replace") as f:
@@ -333,8 +434,8 @@ def scan_claude(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict[
                     if '"usage"' not in line:
                         continue
                     try:
-                        obj = json.loads(line)
-                    except json.JSONDecodeError:
+                        obj = _load_log_json(line)
+                    except (ValueError, RecursionError):
                         continue
                     if not isinstance(obj, dict):
                         continue
@@ -384,8 +485,8 @@ def scan_claude(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict[
                     elif req_id:
                         dedupe_key = f"r:{req_id}"
                     else:
-                        dedupe_key = f"u:{anon_counter}"
-                        anon_counter += 1
+                        dedupe_key = f"u:{file_anon_counter}"
+                        file_anon_counter += 1
 
                     candidate = {
                         "model": model,
@@ -397,23 +498,16 @@ def scan_claude(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict[
                         "total": total,
                         "dt": dt,
                     }
-                    existing = records.get(dedupe_key)
-                    if existing is None:
-                        records[dedupe_key] = candidate
-                    else:
-                        replace = (
-                            candidate["out"] > existing["out"]
-                            or (candidate["out"] == existing["out"] and candidate["total"] > existing["total"])
-                            or (
-                                candidate["out"] == existing["out"]
-                                and candidate["total"] == existing["total"]
-                                and candidate["dt"] > existing["dt"]
-                            )
-                        )
-                        if replace:
-                            records[dedupe_key] = candidate
+                    keep_preferred(file_records, dedupe_key, candidate)
         except OSError:
             continue
+
+        if not records:
+            records = file_records
+        else:
+            for key, candidate in file_records.items():
+                keep_preferred(records, key, candidate)
+        anon_counter = file_anon_counter
 
     buckets: Dict[str, Dict[str, Any]] = {}
     for rec in records.values():
@@ -452,6 +546,7 @@ def scan_codex(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict[s
     for file_path, _ in iter_files_by_ext(roots, ".jsonl", cutoff_ts):
         previous_total = 0
         current_model: Optional[str] = None
+        file_buckets: Dict[str, Dict[str, Any]] = {}
         try:
             with open(file_path, "r", encoding="utf-8", errors="replace") as f:
                 for line in f:
@@ -460,8 +555,8 @@ def scan_codex(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict[s
                     if not (has_tc or has_model):
                         continue
                     try:
-                        event = json.loads(line)
-                    except json.JSONDecodeError:
+                        event = _load_log_json(line)
+                    except (ValueError, RecursionError):
                         continue
                     if not isinstance(event, dict):
                         continue
@@ -505,7 +600,7 @@ def scan_codex(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict[s
                         previous_total = current
                     else:
                         delta = last_tokens
-                        previous_total += delta
+                        previous_total = min(COUNTER_LIMIT, previous_total + delta)
 
                     if delta <= 0:
                         continue
@@ -526,9 +621,10 @@ def scan_codex(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict[s
                         cost = est * float(delta) / float(last_tokens)
                     else:
                         cost = float(delta) / 1_000_000.0 * 1.60
-                    add_bucket(buckets, key, delta, 1, cost)
+                    add_bucket(file_buckets, key, delta, 1, cost)
         except OSError:
             continue
+        merge_buckets(buckets, file_buckets)
 
     return buckets
 
@@ -624,7 +720,7 @@ def _parse_antigravity_metadata(blob: bytes) -> Optional[Tuple[int, int, int, in
         return None
     if uncached_in + cached_in + output <= 0:
         return None
-    return (timestamp, uncached_in, cached_in, output)
+    return (timestamp, to_int(uncached_in), to_int(cached_in), to_int(output))
 
 
 def _open_sqlite_readonly(path: str) -> Optional[sqlite3.Connection]:
@@ -797,14 +893,15 @@ def scan_copilot(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict
 
     for file_path, mtime in iter_files_by_ext(roots, ".jsonl", cutoff_ts):
         fallback_dt = datetime.fromtimestamp(mtime, tz=timezone.utc)
+        file_buckets: Dict[str, Dict[str, Any]] = {}
         try:
             with open(file_path, "r", encoding="utf-8", errors="replace") as f:
                 for line in f:
                     if '"session.usage_record"' not in line:
                         continue
                     try:
-                        obj = json.loads(line)
-                    except json.JSONDecodeError:
+                        obj = _load_log_json(line)
+                    except (ValueError, RecursionError):
                         continue
                     if not isinstance(obj, dict) or obj.get("type") != "session.usage_record":
                         continue
@@ -833,9 +930,10 @@ def scan_copilot(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> Dict
                         cache_write_1h=0,
                         output=out_t + reasoning,
                     )
-                    add_bucket(buckets, key, total, 1, cost)
+                    add_bucket(file_buckets, key, total, 1, cost)
         except OSError:
             continue
+        merge_buckets(buckets, file_buckets)
 
     return buckets
 
@@ -845,6 +943,7 @@ def scan_pi_sessions(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> 
     output: Dict[str, Dict[str, Dict[str, Any]]] = {}
 
     for file_path, mtime in iter_files_by_ext(roots, ".jsonl", cutoff_ts):
+        file_buckets: Dict[str, Dict[str, Dict[str, Any]]] = {}
         fallback_dt = datetime.fromtimestamp(mtime, tz=timezone.utc)
         try:
             with open(file_path, "r", encoding="utf-8", errors="replace") as f:
@@ -852,8 +951,8 @@ def scan_pi_sessions(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> 
                     if '"usage"' not in line:
                         continue
                     try:
-                        obj = json.loads(line)
-                    except json.JSONDecodeError:
+                        obj = _load_log_json(line)
+                    except (ValueError, RecursionError):
                         continue
                     if not isinstance(obj, dict):
                         continue
@@ -897,18 +996,23 @@ def scan_pi_sessions(home_path: str, cutoff_ts: float, valid_keys: Set[str]) -> 
                     if dt is None and msg is not None:
                         ts_num = msg.get("timestamp")
                         if isinstance(ts_num, (int, float)) and ts_num > 1_000_000_000:
-                            sec = float(ts_num) / 1000.0 if ts_num > 10_000_000_000 else float(ts_num)
-                            dt = datetime.fromtimestamp(sec, tz=timezone.utc)
+                            try:
+                                sec = float(ts_num) / 1000.0 if ts_num > 10_000_000_000 else float(ts_num)
+                                dt = datetime.fromtimestamp(sec, tz=timezone.utc)
+                            except (OverflowError, OSError, ValueError):
+                                continue
                     if dt is None:
                         dt = fallback_dt
 
                     key = dt.strftime("%Y-%m-%dT%H")
                     if key not in valid_keys:
                         continue
-                    prov_map = output.setdefault(provider, {})
+                    prov_map = file_buckets.setdefault(provider, {})
                     add_bucket(prov_map, key, total, 1, cost_usd)
         except OSError:
             continue
+        for provider, buckets in file_buckets.items():
+            merge_buckets(output.setdefault(provider, {}), buckets)
 
     return output
 
@@ -933,9 +1037,7 @@ def collect_all(
     def merge_provider(provider: str, source: Dict[str, Dict[str, Any]]) -> None:
         if not source:
             return
-        dest = providers.setdefault(provider, {})
-        for key, bucket in source.items():
-            add_bucket(dest, key, bucket["tokens"], bucket["requests"], bucket["costUSD"])
+        merge_buckets(providers.setdefault(provider, {}), source)
 
     for prov, buckets in scan_opencode(home_path, cutoff_ts, valid_keys).items():
         merge_provider(prov, buckets)
@@ -980,7 +1082,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--device-id",
         default=None,
-        help="Stable device ID (defaults to POWERNOTCH_DEVICE_ID or host-derived ID).",
+        help="Stable device ID (defaults to POWERNOTCH_DEVICE_ID or opaque machine ID).",
     )
     parser.add_argument(
         "--device-name",
@@ -1008,7 +1110,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     home_path = os.path.abspath(args.home) if args.home else str(Path.home())
     device_name = (args.device_name or default_device_name()).strip()
-    device_id = sanitize_device_id(args.device_id or default_device_id(device_name))
+    try:
+        device_id = sanitize_device_id(args.device_id or default_device_id(home_path))
+    except (OSError, subprocess.SubprocessError) as error:
+        parser.exit(70, f"Could not resolve a PowerNotch device ID: {error}\n")
 
     snapshot = collect_all(
         home_path=home_path,

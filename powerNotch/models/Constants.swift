@@ -524,5 +524,6 @@ extension Defaults.Keys {
     static let aiUsageRemoteMachinesData = Key<Data?>("aiUsageRemoteMachinesData", default: nil)
     static let aiUsageRemoteStatusesData = Key<Data?>("aiUsageRemoteStatusesData", default: nil)
     static let aiUsageAllowRemotePull = Key<Bool>("aiUsageAllowRemotePull", default: false)
+    static let aiUsageWidgetDeviceIDSalt = Key<String?>("aiUsageWidgetDeviceIDSalt", default: nil)
     static let aiUsageSyncDeviceIDOverride = Key<String>("aiUsageSyncDeviceIDOverride", default: "")
 }

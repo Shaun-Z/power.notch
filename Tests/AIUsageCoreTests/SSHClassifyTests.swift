@@ -29,6 +29,7 @@ private enum CategoryTable {
     static let authDenied = AIUsageSSH.FailureCategory.authDenied
     static let connection = AIUsageSSH.FailureCategory.connection
     static let exportMissing = AIUsageSSH.FailureCategory.exportMissing
+    static let deviceIDUnavailable = AIUsageSSH.FailureCategory.deviceIDUnavailable
     static let remotePythonMissing = AIUsageSSH.FailureCategory.remotePythonMissing
     static let tailscaleCheck = AIUsageSSH.FailureCategory.tailscaleCheck
     static let outputTooLarge = AIUsageSSH.FailureCategory.outputTooLarge
@@ -134,6 +135,7 @@ struct SSHClassifyTests {
             (CategoryTable.authDenied, "authDenied"),
             (CategoryTable.connection, "connection"),
             (CategoryTable.exportMissing, "exportMissing"),
+            (CategoryTable.deviceIDUnavailable, "deviceIDUnavailable"),
             (CategoryTable.remotePythonMissing, "remotePythonMissing"),
             (CategoryTable.tailscaleCheck, "tailscaleCheck"),
             (CategoryTable.outputTooLarge, "outputTooLarge"),
@@ -152,11 +154,11 @@ struct SSHClassifyTests {
         let wired: [AIUsageSSH.FailureCategory] = [
             CategoryTable.hostKeyUnknown, CategoryTable.hostKeyChanged, CategoryTable.authDenied,
             CategoryTable.connection, CategoryTable.exportMissing, CategoryTable.remotePythonMissing,
-            CategoryTable.tailscaleCheck, CategoryTable.outputTooLarge, CategoryTable.timedOut,
-            CategoryTable.generic
+            CategoryTable.deviceIDUnavailable, CategoryTable.tailscaleCheck,
+            CategoryTable.outputTooLarge, CategoryTable.timedOut, CategoryTable.generic
         ]
-        #expect(wired.count == 10)
-        #expect(Set(wired.map(\.rawValue)).count == 10, "two categories share a raw value")
+        #expect(wired.count == 11, "eleven pinned categories incl. exit-70 deviceIDUnavailable")
+        #expect(Set(wired.map(\.rawValue)).count == 11, "two categories share a raw value")
     }
 
     // MARK: - Messages are byte-identical to the pre-split implementation

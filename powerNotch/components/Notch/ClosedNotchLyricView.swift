@@ -339,7 +339,9 @@ struct NotchUnifiedLyricOverlay: View {
         targetInlineProgress: CGFloat,
         flightAnimation: Animation?
     ) -> some View {
-        TimelineView(.periodic(from: .now, by: 0.1)) { timeline in
+        // The overlay stays mounted to retain its flight endpoints. Pause its clock
+        // when transparent so an idle notch does not recompute its layout every 100 ms.
+        TimelineView(.animation(minimumInterval: 0.1, paused: !isVisible)) { timeline in
             let line = currentLyricLine(at: timeline.date)
             let isPersian = containsPersianCharacters(line)
             let baseFontSize = NSFont.preferredFont(forTextStyle: .subheadline).pointSize
@@ -379,8 +381,7 @@ struct NotchUnifiedLyricOverlay: View {
                 lyricWidthMeasurement(
                     line: line,
                     font: font,
-                    containerWidth: activeContainerWidth,
-                    at: timeline.date
+                    containerWidth: activeContainerWidth
                 )
             }
         }
@@ -389,8 +390,7 @@ struct NotchUnifiedLyricOverlay: View {
     private func lyricWidthMeasurement(
         line: String,
         font: Font,
-        containerWidth: CGFloat,
-        at date: Date
+        containerWidth: CGFloat
     ) -> some View {
         // Measure single-line natural width without affecting layout
         Text(line)
@@ -405,32 +405,28 @@ struct NotchUnifiedLyricOverlay: View {
                             updateMeasuredWidth(
                                 textGeo.size.width,
                                 line: line,
-                                containerWidth: containerWidth,
-                                at: date
+                                containerWidth: containerWidth
                             )
                         }
                         .onChange(of: textGeo.size.width) { _, newWidth in
                             updateMeasuredWidth(
                                 newWidth,
                                 line: line,
-                                containerWidth: containerWidth,
-                                at: date
+                                containerWidth: containerWidth
                             )
                         }
                         .onChange(of: line) { _, newLine in
                             updateMeasuredWidth(
                                 textGeo.size.width,
                                 line: newLine,
-                                containerWidth: containerWidth,
-                                at: date
+                                containerWidth: containerWidth
                             )
                         }
                         .onChange(of: displayMode) { _, _ in
                             updateMeasuredWidth(
                                 textGeo.size.width,
                                 line: line,
-                                containerWidth: containerWidth,
-                                at: date
+                                containerWidth: containerWidth
                             )
                         }
                         .onChange(of: containerWidth) { oldWidth, newWidth in
@@ -438,17 +434,14 @@ struct NotchUnifiedLyricOverlay: View {
                             updateMeasuredWidth(
                                 textGeo.size.width,
                                 line: line,
-                                containerWidth: newWidth,
-                                at: date
+                                containerWidth: newWidth
                             )
                         }
-                        .onChange(of: isVisible) { _, visible in
-                            guard visible else { return }
+                        .onChange(of: isVisible) { _, _ in
                             updateMeasuredWidth(
                                 textGeo.size.width,
                                 line: line,
-                                containerWidth: containerWidth,
-                                at: date
+                                containerWidth: containerWidth
                             )
                         }
                 }
@@ -486,15 +479,14 @@ struct NotchUnifiedLyricOverlay: View {
     private func updateMeasuredWidth(
         _ width: CGFloat,
         line: String,
-        containerWidth: CGFloat,
-        at date: Date
+        containerWidth: CGFloat
     ) {
         measuredTextWidth = width
         marqueeTask?.cancel()
         marqueeTask = nil
 
         let overflow = width - containerWidth
-        let shouldScroll = overflow > 2 && !line.isEmpty && containerWidth > 0
+        let shouldScroll = isVisible && overflow > 2 && !line.isEmpty && containerWidth > 0
         guard shouldScroll else {
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -527,7 +519,7 @@ struct NotchUnifiedLyricOverlay: View {
                 }
             }
         } else {
-            let elapsed = musicManager.estimatedPlaybackPosition(at: date)
+            let elapsed = musicManager.estimatedPlaybackPosition(at: Date())
             let rawWindow = musicManager.lyricLineRemainingDuration(at: elapsed) ?? 6.0
             let effectiveWindow = min(12.0, max(1.2, rawWindow))
             let leadDelay = min(0.65, max(0.22, effectiveWindow * 0.16))

@@ -35,13 +35,14 @@ final class AIUsageManager: ObservableObject {
     private var copilotDeviceFlowTask: Task<Void, Never>?
 
     private let refreshCoordinator = AIUsageRefreshCoordinator<AIProviderID, AIProviderSnapshot>()
-    private var historyRequestID = UUID()
+    private var historySchedule = AIUsageHistoryScanSchedule()
+    private var historyDebounceTask: Task<Void, Never>?
     private var refreshTimerTask: Task<Void, Never>?
+    private var exportRefreshTask: Task<Void, Never>?
     private var historyCollectionTask: Task<Void, Never>?
     private var cachedDailyHistories: [AIProviderID: [AIUsageWidgetDailyPoint]] = [:]
     private var cachedDeviceHistories: [AIProviderID: [AIUsageWidgetDeviceHistory]] = [:]
     private var cachedHourlyHistories: [AIProviderID: [AIUsageWidgetDailyPoint]] = [:]
-    private var lastHistoryCollectionAt: Date?
     private var exportConfigurationError: String?
     /// USD-pivot rates for the 30-day chart, refreshed at most once a week and cached so a
     /// mixed-currency history still charts offline.
@@ -78,13 +79,13 @@ final class AIUsageManager: ObservableObject {
         configureRemoteExport()
         let remote = AIUsageRemoteCoordinator.shared
         remote.localDeviceID = { [weak self] in self?.resolvedLocalSyncDeviceID() }
-        remote.onCacheChange = { [weak self] in self?.refresh30DayHistoriesAndSync(force: true) }
+        remote.onCacheChange = { [weak self] in self?.refresh30DayHistoriesAndSync() }
         remote.start()
         observeSettingsChanges()
         observeWidgetRefreshRequests()
         schedulePeriodicRefresh()
         syncWidgetSnapshot()
-        refresh30DayHistoriesAndSync(force: true)
+        refresh30DayHistoriesAndSync()
         refreshCurrencyRatesIfNeeded()
 
         Task {
@@ -271,7 +272,7 @@ final class AIUsageManager: ObservableObject {
                 guard let self else { return }
                 self.currencyRates = fetched
                 self.saveCurrencyRates()
-                self.refresh30DayHistoriesAndSync(force: true)
+                self.refresh30DayHistoriesAndSync()
             }
         }
     }
@@ -293,7 +294,7 @@ final class AIUsageManager: ObservableObject {
             Defaults[.aiUsageCachedSnapshotsData] = data
         }
         syncWidgetSnapshot()
-        refresh30DayHistoriesAndSync(force: true)
+        refresh30DayHistoriesAndSync()
     }
 
     func syncWidgetSnapshot() {
@@ -336,8 +337,10 @@ final class AIUsageManager: ObservableObject {
     }()
 
     private func configureRemoteExport() {
+        let enabled = Defaults[.aiUsageAllowRemotePull]
+        scheduleExportRefresh(enabled: enabled)
         do {
-            try AIUsageRemoteSnapshotStore.configureExport(enabled: Defaults[.aiUsageAllowRemotePull])
+            try AIUsageRemoteSnapshotStore.configureExport(enabled: enabled)
             exportConfigurationError = nil
         } catch {
             exportConfigurationError = "Couldn’t remove this Mac’s usage export: \(error.localizedDescription)"
@@ -345,16 +348,52 @@ final class AIUsageManager: ObservableObject {
         }
     }
 
-    func refresh30DayHistoriesAndSync(force: Bool = false) {
+    private func scheduleExportRefresh(enabled: Bool) {
+        exportRefreshTask?.cancel()
+        exportRefreshTask = nil
+        guard let interval = AIUsageMultiDeviceSync.exportRefreshInterval(allowPull: enabled) else { return }
+        exportRefreshTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(interval)) } catch { return }
+                guard !Task.isCancelled, let self, Defaults[.aiUsageAllowRemotePull] else { return }
+                self.refresh30DayHistoriesAndSync()
+            }
+        }
+    }
+
+    func refresh30DayHistoriesAndSync() {
+        historySchedule.request(at: ProcessInfo.processInfo.systemUptime)
+        // Do not free the slot on cancellation. The worker may still be in a synchronous read.
+        historyCollectionTask?.cancel()
+        armHistoryDebounce()
+    }
+
+    private func armHistoryDebounce() {
+        historyDebounceTask?.cancel()
+        historyDebounceTask = nil
+        guard let deadline = historySchedule.nextDeadline else { return }
+        let delay = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+        historyDebounceTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.startScheduledHistoryCollection()
+        }
+    }
+
+    private func startScheduledHistoryCollection() {
+        historyDebounceTask = nil
+        guard let generation = historySchedule.startIfDue(at: ProcessInfo.processInfo.systemUptime) else {
+            armHistoryDebounce()
+            return
+        }
         let activeProviders = enabledProviders
         let exportLocal = Defaults[.aiUsageAllowRemotePull]
-        guard !activeProviders.isEmpty || exportLocal else { return }
-
-        if !force,
-           let lastRun = lastHistoryCollectionAt,
-           Date().timeIntervalSince(lastRun) < 15,
-           activeProviders.allSatisfy({ cachedDailyHistories[$0] != nil })
-        {
+        let remote = AIUsageRemoteCoordinator.shared
+        guard !activeProviders.isEmpty || exportLocal || remote.machines.contains(where: \.isEnabled) else {
+            _ = historySchedule.finish(generation: generation)
+            syncedDevices = []
+            ignoredSyncFileCount = 0
+            lastSyncError = exportConfigurationError
             return
         }
 
@@ -363,15 +402,11 @@ final class AIUsageManager: ObservableObject {
         let ratesCopy = currencyRates
         let localDeviceID = resolvedLocalSyncDeviceID()
         let localDeviceName = localSyncDeviceName
-        let remote = AIUsageRemoteCoordinator.shared
         let remoteMachines = remote.machines.filter {
             $0.isEnabled && (localDeviceID == nil || remote.statuses[$0.id]?.reportedDeviceID != localDeviceID)
         }
         let syncConfigurationError = exportConfigurationError
 
-        historyCollectionTask?.cancel()
-        let requestID = UUID()
-        historyRequestID = requestID
         historyCollectionTask = Task.detached(priority: .utility) { [weak self] in
             let bundle = AIUsageHistoryCollector.collectHistoriesBundle(
                 for: activeProviders,
@@ -383,16 +418,19 @@ final class AIUsageManager: ObservableObject {
                 remoteMachines: remoteMachines,
                 exportLocal: exportLocal
             )
-            guard !Task.isCancelled else { return }
+            let cancelled = Task.isCancelled
             await MainActor.run { [weak self] in
-                guard let self, self.historyRequestID == requestID else { return }
+                guard let self else { return }
+                let isCurrent = self.historySchedule.finish(generation: generation)
+                self.historyCollectionTask = nil
+                defer { self.armHistoryDebounce() }
+                guard isCurrent, !cancelled else { return }
                 self.cachedDailyHistories = bundle.daily
                 self.cachedHourlyHistories = bundle.hourly
                 self.cachedDeviceHistories = bundle.deviceHistories
                 self.syncedDevices = bundle.syncedDevices
                 self.lastSyncError = bundle.syncError ?? syncConfigurationError
                 self.ignoredSyncFileCount = bundle.ignoredSyncFileCount
-                self.lastHistoryCollectionAt = Date()
                 self.syncWidgetSnapshot()
             }
         }
@@ -439,7 +477,7 @@ final class AIUsageManager: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.syncWidgetSnapshot()
-                self?.refresh30DayHistoriesAndSync(force: false)
+                self?.refresh30DayHistoriesAndSync()
             }
             .store(in: &cancellables)
 
@@ -447,13 +485,13 @@ final class AIUsageManager: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.configureRemoteExport()
-                self?.refresh30DayHistoriesAndSync(force: true)
+                self?.refresh30DayHistoriesAndSync()
             }
             .store(in: &cancellables)
 
         Defaults.publisher(.aiUsageSyncDeviceIDOverride, options: [])
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.refresh30DayHistoriesAndSync(force: true) }
+            .sink { [weak self] _ in self?.refresh30DayHistoriesAndSync() }
             .store(in: &cancellables)
     }
 

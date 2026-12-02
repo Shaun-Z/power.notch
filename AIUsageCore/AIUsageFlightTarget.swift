@@ -2,6 +2,16 @@ import Foundation
 
 /// Endpoints live in a fixed coordinate space. Animated layout probes are never destinations.
 enum AIUsageFlightTargetResolver {
+    struct Visibility {
+        let showOverlay: Bool
+        var showNativeRings: Bool { !showOverlay }
+    }
+
+    /// Native rings keep their existing container transitions whenever the flight cannot render.
+    static func visibility(isFlightActive: Bool, hasRenderableTarget: Bool) -> Visibility {
+        Visibility(showOverlay: isFlightActive && hasRenderableTarget)
+    }
+
     struct Target {
         let rect: CGRect
         let openProgress: CGFloat

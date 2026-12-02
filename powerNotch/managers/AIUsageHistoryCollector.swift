@@ -25,6 +25,10 @@ private struct AIUsagePersistentLedger: Codable, Sendable {
 }
 
 enum AIUsageHistoryCollector {
+    private static let cancelledCollection = AIUsageHistoryCollectionResult(
+        daily: [:], hourly: [:], deviceHistories: [:], syncedDevices: [], syncError: nil, ignoredSyncFileCount: 0
+    )
+
     private static let ledgerLock = NSLock()
     private static let ledgerFileName = "ai-usage-daily-ledger.json"
 
@@ -45,11 +49,6 @@ enum AIUsageHistoryCollector {
 
     nonisolated private static func makeDayFormatter() -> DateFormatter {
         AIUsageTrendWindow.dayFormatter()
-    }
-
-    /// Generates the last `hours` hour keys, oldest first, ending with the current hour.
-    nonisolated static func recentHourKeys(hours: Int = 24, now: Date = Date()) -> [String] {
-        AIUsageTrendWindow.hourKeys(hours: hours, now: now)
     }
 
     /// Records latest snapshot balances into the persistent 30-day ledger to accumulate daily spend for API-balance providers.
@@ -189,17 +188,19 @@ enum AIUsageHistoryCollector {
             localUTCHours[p] = [:]
         }
 
+        guard !Task.isCancelled else { return cancelledCollection }
         // 1. OpenCode DB (covers multiple providers via providerID)
-        let openCodeBuckets = scanOpenCodeDB(
+        let openCodeBuckets = scanProviders.isEmpty ? [:] : scanOpenCodeDB(
             homePath: realUserHomePath,
             cutoffSec: cutoffSec,
             validKeys: validUTCHourSet,
             formatter: utcFormatter
         )
         for (provider, hours) in openCodeBuckets where retainSet.contains(provider) || exportLocal {
-            mergeBuckets(hours, into: &localUTCHours[provider, default: [:]])
+            AIUsageDailyBucket.merge(from: hours, into: &localUTCHours[provider, default: [:]])
         }
 
+        guard !Task.isCancelled else { return cancelledCollection }
         // 2. Antigravity local conversation SQLite DBs
         if retainSet.contains(.antigravity) {
             let agBuckets = scanAntigravity30Days(
@@ -209,9 +210,10 @@ enum AIUsageHistoryCollector {
                 validKeys: validUTCHourSet,
                 formatter: utcFormatter
             )
-            mergeBuckets(agBuckets, into: &localUTCHours[.antigravity, default: [:]])
+            AIUsageDailyBucket.merge(from: agBuckets, into: &localUTCHours[.antigravity, default: [:]])
         }
 
+        guard !Task.isCancelled else { return cancelledCollection }
         // 3. Codex timestamped rollout sessions
         if retainSet.contains(.codex) {
             let codexBuckets = scanCodex30Days(
@@ -220,9 +222,10 @@ enum AIUsageHistoryCollector {
                 validKeys: validUTCHourSet,
                 formatter: utcFormatter
             )
-            mergeBuckets(codexBuckets, into: &localUTCHours[.codex, default: [:]])
+            AIUsageDailyBucket.merge(from: codexBuckets, into: &localUTCHours[.codex, default: [:]])
         }
 
+        guard !Task.isCancelled else { return cancelledCollection }
         // 4. Claude Code local project JSONL transcripts
         if retainSet.contains(.claude) {
             let claudeBuckets = scanClaude30Days(
@@ -231,9 +234,10 @@ enum AIUsageHistoryCollector {
                 validKeys: validUTCHourSet,
                 formatter: utcFormatter
             )
-            mergeBuckets(claudeBuckets, into: &localUTCHours[.claude, default: [:]])
+            AIUsageDailyBucket.merge(from: claudeBuckets, into: &localUTCHours[.claude, default: [:]])
         }
 
+        guard !Task.isCancelled else { return cancelledCollection }
         // 5. GitHub Copilot CLI / SDK local session-state JSONL records
         if retainSet.contains(.copilot) {
             let copilotBuckets = scanCopilotSessionState30Days(
@@ -242,27 +246,29 @@ enum AIUsageHistoryCollector {
                 validKeys: validUTCHourSet,
                 formatter: utcFormatter
             )
-            mergeBuckets(copilotBuckets, into: &localUTCHours[.copilot, default: [:]])
+            AIUsageDailyBucket.merge(from: copilotBuckets, into: &localUTCHours[.copilot, default: [:]])
         }
 
+        guard !Task.isCancelled else { return cancelledCollection }
         // 6. Pi Agent local session JSONL transcripts
-        let piBuckets = scanPiSessions30Days(
+        let piBuckets = scanProviders.isEmpty ? [:] : scanPiSessions30Days(
             homePath: realUserHomePath,
             cutoffDate: cutoffDate,
             validKeys: validUTCHourSet,
             formatter: utcFormatter
         )
         for (provider, hours) in piBuckets where retainSet.contains(provider) || exportLocal {
-            mergeBuckets(hours, into: &localUTCHours[provider, default: [:]])
+            AIUsageDailyBucket.merge(from: hours, into: &localUTCHours[provider, default: [:]])
         }
 
+        guard !Task.isCancelled else { return cancelledCollection }
         let dayKeys = recentDayKeys(days: 30, now: now)
         let validDaySet = Set(dayKeys)
         let dayFormatter = makeDayFormatter()
 
-        let hourKeys = recentHourKeys(hours: 24, now: now)
+        let hourKeys = AIUsageTrendWindow.absoluteHourKeys(now: now)
         let validHourSet = Set(hourKeys)
-        let hourFormatter = AIUsageTrendWindow.hourFormatter()
+        let hourFormatter = AIUsageTrendWindow.absoluteHourFormatter()
 
         var combinedUTCHours = localUTCHours
         var deviceHistories: [AIProviderID: [AIUsageWidgetDeviceHistory]] = [:]
@@ -287,20 +293,26 @@ enum AIUsageHistoryCollector {
             }
 
             // The hub reads only locally cached bytes here. Exporting above uses only local buckets.
-            let cached = remoteMachines.compactMap { machine -> (Data, String)? in
-                guard machine.isEnabled,
-                      let data = AIUsageRemoteSnapshotStore.cachedPayload(for: machine.id) else { return nil }
-                return (data, machine.displayName)
+            let cached = remoteMachines.compactMap { machine -> (AIUsageRemoteSnapshotStore.CachedPayload, String)? in
+                guard !Task.isCancelled, machine.isEnabled,
+                      let payload = AIUsageRemoteSnapshotStore.cachedPayload(for: machine.id) else { return nil }
+                return (payload, machine.displayName)
             }
+            guard !Task.isCancelled else { return cancelledCollection }
+            let recentUTCHours = Set(utcHourKeys.filter { key in
+                guard let date = utcFormatter.date(from: key) else { return false }
+                return validDaySet.contains(dayFormatter.string(from: date))
+            })
             let peerResult = AIUsageMultiDeviceSync.normalizePeerPayloads(
-                cached.map { $0.0 }, excludingDeviceID: localDeviceID, displayNames: cached.map { $0.1 }
+                cached.map { $0.0.data }, excludingDeviceID: localDeviceID, displayNames: cached.map { $0.1 },
+                receivedAt: cached.map { $0.0.receivedAt }, validUTCHours: recentUTCHours
             )
             syncedDevices = peerResult.peers
             ignoredSyncFileCount = peerResult.ignoredFileCount
             AIUsageRemoteDiagnostics.pull.info("History cachedPeersRead=\(cached.count, privacy: .public) peersUsed=\(peerResult.peers.count, privacy: .public) ignoredFileCount=\(peerResult.ignoredFileCount, privacy: .public)")
             for (rawProvider, hours) in peerResult.bucketsByProviderUTCHour {
                 guard let provider = AIProviderID(rawValue: rawProvider) else { continue }
-                mergeBuckets(hours, into: &combinedUTCHours[provider, default: [:]])
+                AIUsageDailyBucket.merge(from: hours, into: &combinedUTCHours[provider, default: [:]])
             }
             let localSource = AIUsageMultiDeviceSync.DeviceTrendSource(
                 deviceID: localSnapshot.deviceID, displayName: localSnapshot.deviceName,
@@ -405,19 +417,6 @@ enum AIUsageHistoryCollector {
         )
     }
 
-    nonisolated private static func mergeBuckets(
-        _ source: [String: AIUsageDailyBucket],
-        into destination: inout [String: AIUsageDailyBucket]
-    ) {
-        for (key, bucket) in source {
-            var existing = destination[key] ?? AIUsageDailyBucket()
-            existing.tokens = AIUsageMultiDeviceSync.saturatingAdd(existing.tokens, bucket.tokens)
-            existing.cost = AIUsageMultiDeviceSync.saturatingCost(existing.cost, bucket.cost)
-            existing.requests = AIUsageMultiDeviceSync.saturatingAdd(existing.requests, bucket.requests)
-            destination[key] = existing
-        }
-    }
-
     // MARK: - OpenCode SQLite Scanner
 
     nonisolated private static func scanOpenCodeDB(
@@ -455,7 +454,7 @@ enum AIUsageHistoryCollector {
 
         var output: [AIProviderID: [String: AIUsageDailyBucket]] = [:]
 
-        while sqlite3_step(stmt) == SQLITE_ROW {
+        while !Task.isCancelled, sqlite3_step(stmt) == SQLITE_ROW {
             let tsMs = sqlite3_column_int64(stmt, 0)
             let rawProvider = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
             guard let provider = mapOpenCodeProviderID(rawProvider) else { continue }
@@ -465,15 +464,15 @@ enum AIUsageHistoryCollector {
             guard validKeys.contains(dayKey) else { continue }
 
             let recordedCost = sqlite3_column_double(stmt, 2)
-            let inTok = sqlite3_column_int64(stmt, 3)
-            let outTok = sqlite3_column_int64(stmt, 4)
-            let reasonTok = sqlite3_column_int64(stmt, 5)
-            let cacheRead = sqlite3_column_int64(stmt, 6)
-            let cacheWrite = sqlite3_column_int64(stmt, 7)
+            let inTok = AIUsageLogInput.tokenCount(sqlite3_column_int64(stmt, 3))
+            let outTok = AIUsageLogInput.tokenCount(sqlite3_column_int64(stmt, 4))
+            let reasonTok = AIUsageLogInput.tokenCount(sqlite3_column_int64(stmt, 5))
+            let cacheRead = AIUsageLogInput.tokenCount(sqlite3_column_int64(stmt, 6))
+            let cacheWrite = AIUsageLogInput.tokenCount(sqlite3_column_int64(stmt, 7))
             let totalTok = max(0, inTok + outTok + reasonTok + cacheRead + cacheWrite)
 
             let cost: Double = {
-                if recordedCost > 0 { return recordedCost }
+                if recordedCost.isFinite, recordedCost > 0 { return recordedCost }
                 guard totalTok > 0 else { return 0 }
                 return estimateBlendedCostUSD(
                     uncachedInput: inTok,
@@ -485,9 +484,7 @@ enum AIUsageHistoryCollector {
 
             var dayMap = output[provider] ?? [:]
             var bucket = dayMap[dayKey] ?? AIUsageDailyBucket()
-            bucket.tokens += totalTok
-            bucket.cost += cost
-            bucket.requests += 1
+            bucket.add(tokens: totalTok, requests: 1, costUSD: cost)
             dayMap[dayKey] = bucket
             output[provider] = dayMap
         }
@@ -532,6 +529,7 @@ enum AIUsageHistoryCollector {
         var seenFiles = Set<String>()
 
         for dirPath in dirs {
+            guard !Task.isCancelled else { break }
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: dirPath, isDirectory: &isDir), isDir.boolValue else { continue }
             guard let files = try? fm.contentsOfDirectory(
@@ -541,6 +539,7 @@ enum AIUsageHistoryCollector {
             ) else { continue }
 
             for fileURL in files where fileURL.pathExtension == "db" {
+                guard !Task.isCancelled else { break }
                 let canonicalPath = fileURL.resolvingSymlinksInPath().path
                 guard seenFiles.insert(canonicalPath).inserted else { continue }
 
@@ -560,7 +559,7 @@ enum AIUsageHistoryCollector {
                 guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { continue }
                 defer { sqlite3_finalize(stmt) }
 
-                while sqlite3_step(stmt) == SQLITE_ROW {
+                while !Task.isCancelled, sqlite3_step(stmt) == SQLITE_ROW {
                     let byteCount = Int(sqlite3_column_bytes(stmt, 0))
                     guard byteCount > 0, let rawPtr = sqlite3_column_blob(stmt, 0) else { continue }
                     let blob = Data(bytes: rawPtr, count: byteCount)
@@ -572,14 +571,13 @@ enum AIUsageHistoryCollector {
                     guard validKeys.contains(dayKey) else { continue }
 
                     var bucket = byDay[dayKey] ?? AIUsageDailyBucket()
-                    bucket.tokens += parsed.totalTokens
-                    bucket.requests += 1
-                    bucket.cost += estimateBlendedCostUSD(
+                    let cost = estimateBlendedCostUSD(
                         uncachedInput: parsed.uncachedInput,
                         cachedInput: parsed.cachedInput,
                         cacheWrite: 0,
                         output: parsed.output
                     )
+                    bucket.add(tokens: parsed.totalTokens, requests: 1, costUSD: cost)
                     byDay[dayKey] = bucket
                 }
             }
@@ -642,17 +640,18 @@ enum AIUsageHistoryCollector {
             }
         }
 
-        if (hasPartA || hasPartB), (outPartA &+ outPartB) != output {
-            return nil
+        if hasPartA || hasPartB {
+            let (splitOutput, overflow) = outPartA.addingReportingOverflow(outPartB)
+            guard !overflow, splitOutput == output else { return nil }
         }
 
-        let total = uncachedInput &+ cachedInput &+ output
-        guard total > 0, total <= UInt64(Int64.max) else { return nil }
+        guard uncachedInput > 0 || cachedInput > 0 || output > 0 else { return nil }
+        let limit = UInt64(AIUsageLogInput.tokenLimit)
         return AntigravityStepDetailed(
             timestamp: ts,
-            uncachedInput: Int64(min(uncachedInput, UInt64(Int64.max))),
-            cachedInput: Int64(min(cachedInput, UInt64(Int64.max))),
-            output: Int64(min(output, UInt64(Int64.max)))
+            uncachedInput: Int64(min(uncachedInput, limit)),
+            cachedInput: Int64(min(cachedInput, limit)),
+            output: Int64(min(output, limit))
         )
     }
 
@@ -742,6 +741,7 @@ enum AIUsageHistoryCollector {
         var seenFiles = Set<String>()
 
         for rootPath in roots {
+            guard !Task.isCancelled else { break }
             let sessionsRoot = URL(fileURLWithPath: "\(rootPath)/sessions")
             let canonicalRoot = sessionsRoot.resolvingSymlinksInPath().path
             guard seenRoots.insert(canonicalRoot).inserted,
@@ -754,6 +754,7 @@ enum AIUsageHistoryCollector {
             else { continue }
 
             for case let fileURL as URL in enumerator {
+                guard !Task.isCancelled else { break }
                 guard fileURL.pathExtension == "jsonl" else { continue }
                 let canonicalFile = fileURL.resolvingSymlinksInPath().path
                 guard seenFiles.insert(canonicalFile).inserted else { continue }
@@ -761,9 +762,10 @@ enum AIUsageHistoryCollector {
                    modified < cutoffDate {
                     continue
                 }
-                guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
-                let fileBuckets = CodexUsageLogParser.dailyBuckets(in: text, validKeys: validKeys, formatter: formatter)
-                mergeBuckets(fileBuckets, into: &byDay)
+                guard let fileBuckets = try? CodexUsageLogParser.dailyBuckets(
+                    inFile: fileURL, validKeys: validKeys, formatter: formatter
+                ) else { continue }
+                AIUsageDailyBucket.merge(from: fileBuckets, into: &byDay)
             }
         }
 
@@ -805,6 +807,7 @@ enum AIUsageHistoryCollector {
         var seenFiles = Set<String>()
 
         for projectsRoot in projectRoots {
+            guard !Task.isCancelled else { break }
             let canonicalRoot = projectsRoot.resolvingSymlinksInPath().path
             guard seenRoots.insert(canonicalRoot).inserted,
                   fm.fileExists(atPath: projectsRoot.path),
@@ -816,6 +819,7 @@ enum AIUsageHistoryCollector {
             else { continue }
 
             for case let fileURL as URL in enumerator {
+                guard !Task.isCancelled else { break }
                 guard fileURL.pathExtension == "jsonl" else { continue }
                 let canonicalFile = fileURL.resolvingSymlinksInPath().path
                 guard seenFiles.insert(canonicalFile).inserted else { continue }
@@ -825,8 +829,7 @@ enum AIUsageHistoryCollector {
                     continue
                 }
 
-                guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
-                accumulator.ingest(text: text, fallbackDate: mtime)
+                try? accumulator.ingest(fileURL: fileURL, fallbackDate: mtime)
             }
         }
 
@@ -858,6 +861,7 @@ enum AIUsageHistoryCollector {
         ) else { return [:] }
 
         for case let fileURL as URL in enumerator {
+            guard !Task.isCancelled else { break }
             guard fileURL.pathExtension == "jsonl" else { continue }
             if let vals = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]),
                let mtime = vals.contentModificationDate,
@@ -866,23 +870,23 @@ enum AIUsageHistoryCollector {
                 continue
             }
 
-            guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
-            for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            let buckets: [String: AIUsageDailyBucket] = [:]
+            guard let fileBuckets = try? AIUsageLogLineReader.collect(in: fileURL, into: buckets, { byDay, line in
                 guard line.contains("\"session.usage_record\""),
                       let data = line.data(using: .utf8),
                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       (obj["type"] as? String) == "session.usage_record",
                       let dataDict = obj["data"] as? [String: Any],
                       let usage = dataDict["usage"] as? [String: Any]
-                else { continue }
+                else { return }
 
-                let inT = int64Val(usage["inputTokens"])
-                let outT = int64Val(usage["outputTokens"])
-                let cacheRead = int64Val(usage["cacheReadTokens"])
-                let cacheWrite = int64Val(usage["cacheWriteTokens"])
-                let reasoning = int64Val(usage["reasoningTokens"])
+                let inT = AIUsageLogInput.tokenCount(usage["inputTokens"])
+                let outT = AIUsageLogInput.tokenCount(usage["outputTokens"])
+                let cacheRead = AIUsageLogInput.tokenCount(usage["cacheReadTokens"])
+                let cacheWrite = AIUsageLogInput.tokenCount(usage["cacheWriteTokens"])
+                let reasoning = AIUsageLogInput.tokenCount(usage["reasoningTokens"])
                 let total = max(0, inT + outT + cacheRead + cacheWrite)
-                guard total > 0 else { continue }
+                guard total > 0 else { return }
 
                 let tsDate: Date? = {
                     if let tsStr = obj["timestamp"] as? String {
@@ -890,9 +894,9 @@ enum AIUsageHistoryCollector {
                     }
                     return (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
                 }()
-                guard let tsDate else { continue }
+                guard let tsDate else { return }
                 let dayKey = formatter.string(from: tsDate)
-                guard validKeys.contains(dayKey) else { continue }
+                guard validKeys.contains(dayKey) else { return }
 
                 let uncachedIn = max(0, inT - cacheRead - cacheWrite)
                 let estCost = estimateBlendedCostUSD(
@@ -903,11 +907,10 @@ enum AIUsageHistoryCollector {
                 )
 
                 var b = byDay[dayKey] ?? AIUsageDailyBucket()
-                b.tokens += total
-                b.cost += estCost
-                b.requests += 1
+                b.add(tokens: total, requests: 1, costUSD: estCost)
                 byDay[dayKey] = b
-            }
+            }) else { continue }
+            AIUsageDailyBucket.merge(from: fileBuckets, into: &byDay)
         }
 
         return byDay
@@ -938,6 +941,7 @@ enum AIUsageHistoryCollector {
         ) else { return [:] }
 
         for case let fileURL as URL in enumerator {
+            guard !Task.isCancelled else { break }
             guard fileURL.pathExtension == "jsonl" else { continue }
             if let vals = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]),
                let mtime = vals.contentModificationDate,
@@ -946,27 +950,27 @@ enum AIUsageHistoryCollector {
                 continue
             }
 
-            guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
-            for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            let buckets: [AIProviderID: [String: AIUsageDailyBucket]] = [:]
+            guard let fileBuckets = try? AIUsageLogLineReader.collect(in: fileURL, into: buckets, { output, line in
                 guard line.contains("\"usage\""),
                       let data = line.data(using: .utf8),
                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                else { continue }
+                else { return }
 
                 let msg = obj["message"] as? [String: Any]
                 guard let usage = (msg?["usage"] as? [String: Any]) ?? (obj["usage"] as? [String: Any]) else {
-                    continue
+                    return
                 }
 
                 let rawProvider = (msg?["provider"] as? String) ?? (obj["provider"] as? String) ?? ""
-                guard let provider = mapOpenCodeProviderID(rawProvider) else { continue }
+                guard let provider = mapOpenCodeProviderID(rawProvider) else { return }
 
-                let inT = int64Val(usage["input"])
-                let outT = int64Val(usage["output"])
-                let cacheRead = int64Val(usage["cacheRead"])
-                let cacheWrite = int64Val(usage["cacheWrite"])
-                let reasoning = int64Val(usage["reasoning"])
-                let explicitTotal = int64Val(usage["totalTokens"])
+                let inT = AIUsageLogInput.tokenCount(usage["input"])
+                let outT = AIUsageLogInput.tokenCount(usage["output"])
+                let cacheRead = AIUsageLogInput.tokenCount(usage["cacheRead"])
+                let cacheWrite = AIUsageLogInput.tokenCount(usage["cacheWrite"])
+                let reasoning = AIUsageLogInput.tokenCount(usage["reasoning"])
+                let explicitTotal = AIUsageLogInput.tokenCount(usage["totalTokens"])
                 let total = max(explicitTotal, inT + outT + cacheRead + cacheWrite)
 
                 var costUSD: Double = 0
@@ -984,7 +988,7 @@ enum AIUsageHistoryCollector {
                     )
                 }
 
-                guard total > 0 || costUSD > 0 else { continue }
+                guard total > 0 || costUSD > 0 else { return }
 
                 let tsDate: Date? = {
                     if let tsStr = obj["timestamp"] as? String,
@@ -992,25 +996,27 @@ enum AIUsageHistoryCollector {
                     {
                         return d
                     }
-                    if let tsMs = msg?["timestamp"] as? Double, tsMs > 1_000_000_000 {
-                        return Date(timeIntervalSince1970: tsMs > 10_000_000_000 ? tsMs / 1000.0 : tsMs)
-                    }
-                    if let tsMs = msg?["timestamp"] as? Int64, tsMs > 1_000_000_000 {
-                        return Date(timeIntervalSince1970: tsMs > 10_000_000_000 ? Double(tsMs) / 1000.0 : Double(tsMs))
+                    if let value = msg?["timestamp"] as? NSNumber, value.doubleValue > 1_000_000_000 {
+                        let timestamp = value.doubleValue
+                        let seconds = timestamp > 10_000_000_000 ? timestamp / 1000 : timestamp
+                        // datetime on the Linux collector accepts dates only through year 9999.
+                        guard seconds < 253_402_300_800 else { return nil }
+                        return Date(timeIntervalSince1970: seconds)
                     }
                     return (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
                 }()
-                guard let tsDate else { continue }
+                guard let tsDate else { return }
                 let dayKey = formatter.string(from: tsDate)
-                guard validKeys.contains(dayKey) else { continue }
+                guard validKeys.contains(dayKey) else { return }
 
                 var dayMap = output[provider] ?? [:]
                 var b = dayMap[dayKey] ?? AIUsageDailyBucket()
-                b.tokens += total
-                b.cost += costUSD
-                b.requests += 1
+                b.add(tokens: total, requests: 1, costUSD: costUSD)
                 dayMap[dayKey] = b
                 output[provider] = dayMap
+            }) else { continue }
+            for (provider, days) in fileBuckets {
+                AIUsageDailyBucket.merge(from: days, into: &output[provider, default: [:]])
             }
         }
 
@@ -1033,19 +1039,9 @@ enum AIUsageHistoryCollector {
     }
 
     nonisolated private static func doubleVal(_ raw: Any?) -> Double {
-        if let v = raw as? Double { return v }
-        if let v = raw as? Int { return Double(v) }
-        if let v = raw as? Int64 { return Double(v) }
-        if let v = raw as? NSNumber { return v.doubleValue }
-        return 0
-    }
-
-    nonisolated private static func int64Val(_ raw: Any?) -> Int64 {
-        if let v = raw as? Int64 { return v }
-        if let v = raw as? Int { return Int64(v) }
-        if let v = raw as? Double { return Int64(v) }
-        if let v = raw as? NSNumber { return v.int64Value }
-        return 0
+        guard let number = raw as? NSNumber else { return 0 }
+        let value = number.doubleValue
+        return value.isFinite ? value : 0
     }
 
     nonisolated private static func loadLedger(from url: URL) -> AIUsagePersistentLedger {

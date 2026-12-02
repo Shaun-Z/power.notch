@@ -6921,6 +6921,9 @@
     "Dark" : {
 
     },
+    "Data from: %@" : {
+
+    },
     "Default" : {
       "localizations" : {
         "ar" : {
@@ -15054,6 +15057,9 @@
         }
       }
     },
+    "No recent data" : {
+
+    },
     "Non-notch" : {
 
     },
@@ -17503,6 +17509,9 @@
         }
       }
     },
+    "Remote data is stale — check that PowerNotch on that machine is running and allow-pull is on." : {
+
+    },
     "Remote Machine" : {
 
     },
@@ -18322,6 +18331,9 @@
           }
         }
       }
+    },
+    "Same machine as %@." : {
+
     },
     "Save" : {
 

@@ -55,7 +55,7 @@ enum AIUsageSSH {
 
     enum FailureCategory: String, Sendable {
         case hostKeyUnknown, hostKeyChanged, authDenied, connection, remotePythonMissing
-        case exportMissing, tailscaleCheck, outputTooLarge, timedOut, generic
+        case exportMissing, deviceIDUnavailable, tailscaleCheck, outputTooLarge, timedOut, generic
     }
 
     static func classify(exitCode: Int32?, stderr: String, failure: Failure? = nil) -> FailureCategory {
@@ -66,6 +66,7 @@ enum AIUsageSSH {
         }
         if exitCode == 66 { return .exportMissing }
         if exitCode == 69 { return .remotePythonMissing }
+        if exitCode == 70 { return .deviceIDUnavailable }
 
         let error = stderr.lowercased()
         if error.contains("remote host identification has changed") || error.contains("host key has changed") {
@@ -96,6 +97,8 @@ enum AIUsageSSH {
         case .authDenied: return "SSH authentication failed. Set up key or agent auth for this machine."
         case .connection: return "Couldn’t connect. Check that SSH, Remote Login, or Tailscale is on."
         case .remotePythonMissing: return "The remote Linux machine needs python3."
+        case .deviceIDUnavailable:
+            return "The remote collector couldn't create its device ID (check ~/.local/state/powernotch permissions)."
         case .exportMissing: return "Enable ‘Allow other Macs to pull’ in PowerNotch on that Mac."
         case .tailscaleCheck: return "Tailscale SSH requires browser authentication. Connect in Terminal and complete the check first."
         case .outputTooLarge: return "The remote usage snapshot is too large (limit: 10 MB)."

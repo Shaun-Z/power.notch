@@ -24,21 +24,32 @@ enum AIUsageRemoteSnapshotStore {
 
     private static func peerName(_ id: UUID) -> String { "\(id.uuidString).json" }
 
-    static func cachedPayload(for id: UUID) -> Data? {
+    struct CachedPayload {
+        let data: Data
+        let receivedAt: Date?
+    }
+
+    static func cachedPayload(for id: UUID) -> CachedPayload? {
+        let invalid = CachedPayload(data: Data(), receivedAt: nil)
         let fd = open(peerDirectory.appendingPathComponent(peerName(id)).path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard fd >= 0 else { return errno == ENOENT ? nil : Data() }
+        guard fd >= 0 else { return errno == ENOENT ? nil : invalid }
         defer { close(fd) }
         var info = stat()
         let limit = AIUsageMultiDeviceSync.maxFileBytes
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-              info.st_uid == getuid(), (0...Int64(limit)).contains(info.st_size) else { return Data() }
+              info.st_uid == getuid(), (0...Int64(limit)).contains(info.st_size) else { return invalid }
+        // Atomically replaced cache files record the hub receipt time in their mtime.
+        // Use the same file descriptor as the data so a concurrent rename cannot mix generations.
+        let receivedAt = Date(timeIntervalSince1970:
+            Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000
+        )
         var result = Data()
         var buffer = [UInt8](repeating: 0, count: 65536)
         while true {
             let count = Darwin.read(fd, &buffer, buffer.count)
-            if count == 0 { return result }
+            if count == 0 { return CachedPayload(data: result, receivedAt: receivedAt) }
             if count < 0 && errno == EINTR { continue }
-            guard count > 0, count <= limit - result.count else { return Data() }
+            guard count > 0, count <= limit - result.count else { return invalid }
             result.append(contentsOf: buffer.prefix(count))
         }
     }

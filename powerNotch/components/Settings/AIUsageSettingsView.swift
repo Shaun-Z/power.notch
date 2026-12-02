@@ -219,8 +219,13 @@ struct AIUsageSettingsView: View {
                 }
             }
 
+            let duplicates = AIUsageMultiDeviceSync.duplicateTargets(
+                remote.machines.map(\.id),
+                reportedDeviceIDs: remote.statuses.compactMapValues(\.reportedDeviceID)
+            )
             ForEach(remote.machines) { machine in
-                remoteMachineRow(machine)
+                let other = remote.machines.first { $0.id == duplicates[machine.id] }
+                remoteMachineRow(machine, duplicateName: other.map(remoteMachineName))
             }
 
             Button("Add Remote Machine…", systemImage: "plus") {
@@ -245,6 +250,9 @@ struct AIUsageSettingsView: View {
                         HStack(spacing: 8) {
                             Text(peer.deviceName).fontWeight(.medium)
                             Text(peer.platform).foregroundStyle(.secondary)
+                            if !peer.hasRecentData {
+                                Text("No recent data").foregroundStyle(.secondary)
+                            }
                             Spacer()
                             Text(peer.updatedAt, format: .relative(presentation: .named))
                                 .foregroundStyle(.secondary)
@@ -261,7 +269,11 @@ struct AIUsageSettingsView: View {
         }
     }
 
-    private func remoteMachineRow(_ machine: AIUsageRemoteMachine) -> some View {
+    private func remoteMachineName(_ machine: AIUsageRemoteMachine) -> String {
+        machine.displayName.isEmpty ? machine.sshTarget : machine.displayName
+    }
+
+    private func remoteMachineRow(_ machine: AIUsageRemoteMachine, duplicateName: String?) -> some View {
         let status = remote.statuses[machine.id]
         let busy = remote.busyIDs.contains(machine.id)
         return VStack(alignment: .leading, spacing: 6) {
@@ -274,7 +286,7 @@ struct AIUsageSettingsView: View {
                 }
             )) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(machine.displayName.isEmpty ? machine.sshTarget : machine.displayName)
+                    Text(remoteMachineName(machine))
                         .font(.subheadline.weight(.medium))
                     Text(machine.sshTarget)
                         .font(.system(.caption, design: .monospaced))
@@ -293,6 +305,29 @@ struct AIUsageSettingsView: View {
                 Text("Last pull: \(success.formatted(date: .abbreviated, time: .shortened))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+            let cachedPeer = usageManager.syncedDevices.first { $0.deviceID == status?.reportedDeviceID }
+            if let dataDate = status?.snapshotUpdatedAt ?? cachedPeer?.updatedAt {
+                Text("Data from: \(dataDate, format: .relative(presentation: .named))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let platform = status?.snapshotPlatform ?? cachedPeer?.platform,
+                   let receivedAt = status?.snapshotUpdatedAt == nil ? cachedPeer?.receivedAt : status?.lastSuccess,
+                   AIUsageMultiDeviceSync.isSnapshotStale(
+                       platform: platform, updatedAt: dataDate, receivedAt: receivedAt
+                   ) {
+                    Text("The remote Mac’s export was stale when pulled. Check that PowerNotch is running and allow-pull is on there.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+            if let duplicateName {
+                Text("Same machine as \(duplicateName).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("These targets report the same machine ID, so only one is counted. If they are different machines, regenerate the machine ID on one of them (`sudo systemd-machine-id-setup` after removing `/etc/machine-id`) or set `POWERNOTCH_DEVICE_ID` there.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
             }
             if let deviceID = status?.reportedDeviceID {
                 Text("Device ID: \(deviceID)")

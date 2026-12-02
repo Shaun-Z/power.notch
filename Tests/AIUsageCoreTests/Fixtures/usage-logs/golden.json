@@ -1,0 +1,129 @@
+{
+  "fixture": "powernotch-usage-log-parity-golden",
+  "version": 1,
+  "tolerance": 1e-09,
+  "note": "Keys are HOURS AGO relative to the current UTC hour, so the expectations never age out. Token classes are clamped to 0...1e12 per record per TASK-015 F7; sums are saturating.",
+  "cases": [
+    {
+      "provider": "claude",
+      "hoursAgo": 1,
+      "tokens": 3060,
+      "requests": 5,
+      "costUSD": 0.028,
+      "why": "3 files in one hour: deduped msg_1 (1600) + msg_4 (1100) + bad-byte file's msg_7/msg_8/msg_9 (100/120/140)"
+    },
+    {
+      "provider": "claude",
+      "hoursAgo": 2,
+      "tokens": 3500,
+      "requests": 1,
+      "costUSD": 0.0062,
+      "why": "haiku-4-5 with the ephemeral 5m/1h cache split (400/600)"
+    },
+    {
+      "provider": "claude",
+      "hoursAgo": 3,
+      "tokens": 600,
+      "requests": 1,
+      "costUSD": 0.003,
+      "why": "sonnet-4-6 with a .500+02:00 timestamp whose UTC instant is 3 hours ago"
+    },
+    {
+      "provider": "claude",
+      "hoursAgo": 46,
+      "tokens": 1000000000000,
+      "requests": 1,
+      "costUSD": 5000000.0,
+      "why": "F1/F7: input_tokens 1e19 clamps to 1e12 instead of trapping"
+    },
+    {
+      "provider": "claude",
+      "hoursAgo": 47,
+      "tokens": 1000000000005,
+      "requests": 1,
+      "costUSD": 5000000.000125,
+      "why": "F1: Int64.max input + 5 output saturates, then clamps to 1e12 (+5) instead of trapping"
+    },
+    {
+      "provider": "claude",
+      "hoursAgo": 49,
+      "tokens": 20,
+      "requests": 1,
+      "costUSD": 0.0003,
+      "why": "window edge inside: the oldest valid hour"
+    },
+    {
+      "provider": "codex",
+      "hoursAgo": 4,
+      "tokens": 1500000,
+      "requests": 1,
+      "costUSD": 1.25,
+      "why": "gpt-5-mini turn_context model attribution"
+    },
+    {
+      "provider": "codex",
+      "hoursAgo": 5,
+      "tokens": 100000,
+      "requests": 1,
+      "costUSD": 0.125,
+      "why": "model switch to gpt-5 between turns"
+    },
+    {
+      "provider": "codex",
+      "hoursAgo": 6,
+      "tokens": 200000,
+      "requests": 1,
+      "costUSD": 0.6875,
+      "why": "counter reset (1M -> 200k) falls back to last_token_usage"
+    },
+    {
+      "provider": "codex",
+      "hoursAgo": 7,
+      "tokens": 15000,
+      "requests": 1,
+      "costUSD": 0.0625,
+      "why": "no total_token_usage at all: last_token_usage fallback"
+    },
+    {
+      "provider": "claude",
+      "hoursAgo": 8,
+      "tokens": 100,
+      "requests": 1,
+      "costUSD": 0.0005,
+      "why": "fraction truncation: input_tokens 100.9 -> 100 (Developer: counts truncate fractions)"
+    },
+    {
+      "provider": "claude",
+      "hoursAgo": 11,
+      "tokens": 40,
+      "requests": 2,
+      "costUSD": 0.0006,
+      "why": "CRLF line endings: both sides must split \\r\\n as one separator and count 2 records"
+    },
+    {
+      "provider": "claude",
+      "hoursAgo": 12,
+      "tokens": 80,
+      "requests": 2,
+      "costUSD": 0.0012,
+      "why": "lone-CR separators and no trailing newline: both sides must count 2 records"
+    }
+  ],
+  "absent": [
+    {
+      "provider": "claude",
+      "hoursAgo": 50,
+      "why": "window edge outside: one hour beyond the oldest valid hour, dropped by both sides"
+    },
+    {
+      "provider": "claude",
+      "hoursAgo": 9,
+      "why": "input_tokens true / output_tokens null are ignored -> total 0 -> record dropped by both sides"
+    },
+    {
+      "provider": "claude",
+      "hoursAgo": 10,
+      "why": "input_tokens \"12345\" (string) is ignored -> total 0 -> record dropped by both sides"
+    }
+  ]
+}

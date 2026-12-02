@@ -3,7 +3,8 @@
 //  AIUsageCore
 //
 //  Trend charts are addressed by bucket keys: "2026-11-23" for a day, "2026-11-23T14" for an
-//  hour. The keys and the formatters that produce them live together so the collector cannot
+//  hour on the wire, and "2026-11-23T14Z" for an absolute widget hour. The keys and formatters
+//  that produce them live together so the collector cannot
 //  bucket events into a key the window never asked for.
 //
 
@@ -13,6 +14,41 @@ enum AIUsageTrendWindow {
     static let dayFormat = "yyyy-MM-dd"
     /// Hour buckets carry the hour as an ISO-style suffix, so a key can never be mistaken for a day.
     static let hourFormat = "yyyy-MM-dd'T'HH"
+
+    private static let absoluteHourLabelParser = absoluteHourFormatter()
+
+    static func absoluteHourFormatter() -> DateFormatter {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let formatter = hourFormatter(calendar: utc)
+        formatter.dateFormat = hourFormat + "'Z'"
+        return formatter
+    }
+
+    /// Consecutive elapsed hours, independent of local clock changes.
+    static func absoluteHourKeys(hours: Int = 24, now: Date = Date()) -> [String] {
+        let formatter = absoluteHourFormatter()
+        let thisHour = floor(now.timeIntervalSince1970 / 3600) * 3600
+        return (0..<max(0, hours)).reversed().map { offset in
+            formatter.string(from: Date(timeIntervalSince1970: thisHour - Double(offset) * 3600))
+        }
+    }
+
+    /// Legacy widget payloads stored the local hour directly and did not carry a timezone.
+    static func hourLabel(for key: String, timeZone: TimeZone = .current) -> String? {
+        guard let separator = key.firstIndex(of: "T") else { return nil }
+        let hour = key[key.index(after: separator)...]
+        if hour.count == 2, let number = Int(hour), (0..<24).contains(number) {
+            return "\(hour):00"
+        }
+        guard key.count == 14, key.hasSuffix("Z"),
+              let date = absoluteHourLabelParser.date(from: key) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let components = calendar.dateComponents([.hour, .minute], from: date)
+        guard let hour = components.hour, let minute = components.minute else { return nil }
+        return String(format: "%02d:%02d", hour, minute)
+    }
 
     static func dayFormatter(calendar: Calendar = .current) -> DateFormatter {
         let formatter = DateFormatter()

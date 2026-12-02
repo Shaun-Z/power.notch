@@ -1,3 +1,5 @@
+import CoreFoundation
+import CryptoKit
 import Foundation
 import Darwin
 
@@ -56,11 +58,57 @@ struct AIUsageCost: Codable, Sendable, Equatable {
     }
 }
 
+enum AIUsageLogInput {
+    static let tokenLimit: Int64 = 1_000_000_000_000
+
+    static func decode(_ data: Data) -> String {
+        String(decoding: data, as: UTF8.self)
+    }
+
+    static func lines(in text: String) -> [Substring] {
+        text.split { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }
+    }
+
+    static func tokenCount(_ raw: Any?) -> Int64 {
+        guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return 0 }
+        let value = number.doubleValue
+        guard value > 0 else { return 0 }
+        // Bound the value before conversion, which would trap for out-of-range doubles.
+        return Int64(min(value, Double(tokenLimit)))
+    }
+}
+
 struct AIUsageDailyBucket: Sendable {
     var tokens: Int64 = 0
     // Local log scanners report USD API-equivalent estimates only.
     var cost: Double = 0
     var requests: Int = 0
+
+    mutating func add(tokens: Int64, requests: Int, costUSD: Double) {
+        self.tokens = Self.saturatingAdd(self.tokens, tokens)
+        self.requests = Self.saturatingAdd(self.requests, requests)
+        cost = Self.saturatingCost(cost, costUSD)
+    }
+
+    static func saturatingAdd<T: FixedWidthInteger>(_ lhs: T, _ rhs: T) -> T {
+        let (sum, overflow) = max(0, lhs).addingReportingOverflow(max(0, rhs))
+        return overflow ? T.max : sum
+    }
+
+    static func saturatingCost(_ lhs: Double, _ rhs: Double) -> Double {
+        let left = lhs.isFinite ? max(0, lhs) : (lhs > 0 ? Double.greatestFiniteMagnitude : 0)
+        let right = rhs.isFinite ? max(0, rhs) : (rhs > 0 ? Double.greatestFiniteMagnitude : 0)
+        let sum = left + right
+        return sum.isFinite ? sum : Double.greatestFiniteMagnitude
+    }
+
+    static func merge(from source: [String: Self], into destination: inout [String: Self]) {
+        for (key, bucket) in source {
+            destination[key, default: Self()].add(
+                tokens: bucket.tokens, requests: bucket.requests, costUSD: bucket.cost
+            )
+        }
+    }
 }
 
 struct AIUsageLedgerEntry: Codable, Sendable {
@@ -161,11 +209,10 @@ struct AIUsageWidgetDailyPoint: Codable, Identifiable, Sendable, Equatable {
         try values.encode(cost, forKey: .cost)
     }
 
-    /// `"11/23"` for a day bucket, `"14:00"` for an hour bucket (`"2026-11-23T14"`).
+    /// Short local labels for daily, absolute-hour, and legacy local-hour buckets.
     var shortDateLabel: String {
-        if let separator = dayKey.firstIndex(of: "T") {
-            let hour = dayKey[dayKey.index(after: separator)...]
-            return "\(hour):00"
+        if let label = AIUsageTrendWindow.hourLabel(for: dayKey) {
+            return label
         }
         let parts = dayKey.split(separator: "-")
         if parts.count == 3, let month = Int(parts[1]), let day = Int(parts[2]) {
@@ -701,11 +748,16 @@ enum AIUsageWidgetDeviceSelection {
         return histories.dropFirst(index + 1).first?.deviceID
     }
 
-    /// Sort names before redacting them so numbering stays stable across updates.
-    /// This also produces the order used by the widget's cycle control.
+    static func opaqueDeviceID(_ deviceID: String, salt: String) -> String {
+        let key = SymmetricKey(data: Data(salt.utf8))
+        let digest = HMAC<SHA256>.authenticationCode(for: Data(deviceID.utf8), using: key)
+        return "device-" + digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
     static func labeledHistories(
         _ histories: [AIUsageWidgetDeviceHistory],
-        hideDeviceNames: Bool
+        hideDeviceNames: Bool,
+        opaqueIDSalt: String? = nil
     ) -> [AIUsageWidgetDeviceHistory] {
         let ordered = histories.sorted { lhs, rhs in
             if lhs.isLocal != rhs.isLocal { return lhs.isLocal }
@@ -713,11 +765,11 @@ enum AIUsageWidgetDeviceSelection {
             if order != .orderedSame { return order == .orderedAscending }
             return lhs.deviceID < rhs.deviceID
         }
-        guard hideDeviceNames else { return ordered }
         return ordered.enumerated().map { index, history in
             AIUsageWidgetDeviceHistory(
-                deviceID: history.deviceID,
-                displayName: history.isLocal ? "This Mac" : "Device \(index + 1)",
+                deviceID: opaqueIDSalt.map { opaqueDeviceID(history.deviceID, salt: $0) } ?? history.deviceID,
+                displayName: hideDeviceNames
+                    ? (history.isLocal ? "This Mac" : "Device \(index + 1)") : history.displayName,
                 platform: history.platform,
                 isLocal: history.isLocal,
                 updatedAt: history.updatedAt,

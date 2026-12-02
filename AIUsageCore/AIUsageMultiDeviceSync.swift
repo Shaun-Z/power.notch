@@ -55,6 +55,8 @@ struct AIUsageSyncedDeviceSummary: Identifiable, Sendable, Equatable {
     let updatedAt: Date
     let providerCount: Int
     let totalTokens: Int64
+    var receivedAt: Date? = nil
+    var hasRecentData = true
 }
 
 enum AIUsageMultiDeviceSync {
@@ -68,6 +70,7 @@ enum AIUsageMultiDeviceSync {
         let platform: String
         let updatedAt: Date
         let utcHoursByProvider: [String: [String: AIUsageDailyBucket]]
+        var receivedAt: Date? = nil
     }
 
     struct PeerReadResult: Sendable {
@@ -94,15 +97,11 @@ enum AIUsageMultiDeviceSync {
     }
 
     static func saturatingAdd<T: FixedWidthInteger>(_ lhs: T, _ rhs: T) -> T {
-        let (sum, overflow) = max(0, lhs).addingReportingOverflow(max(0, rhs))
-        return overflow ? T.max : sum
+        AIUsageDailyBucket.saturatingAdd(lhs, rhs)
     }
 
     static func saturatingCost(_ lhs: Double, _ rhs: Double) -> Double {
-        let left = lhs.isFinite ? max(0, lhs) : (lhs > 0 ? Double.greatestFiniteMagnitude : 0)
-        let right = rhs.isFinite ? max(0, rhs) : (rhs > 0 ? Double.greatestFiniteMagnitude : 0)
-        let sum = left + right
-        return sum.isFinite ? sum : Double.greatestFiniteMagnitude
+        AIUsageDailyBucket.saturatingCost(lhs, rhs)
     }
 
     static func sanitizeDeviceID(_ raw: String) -> String {
@@ -196,15 +195,75 @@ enum AIUsageMultiDeviceSync {
         return snapshot
     }
 
-    /// Configured names, when provided, align with payload indices. Equal timestamps keep the first input.
+    static func exportRefreshInterval(allowPull: Bool) -> TimeInterval? {
+        allowPull ? 10 * 60 : nil
+    }
+
+    static func isSnapshotStale(platform: String, updatedAt: Date, receivedAt: Date) -> Bool {
+        // Linux generates snapshots on demand. Negative age and small clock skew are fresh.
+        platform == "macos" && receivedAt.timeIntervalSince(updatedAt) >= 60 * 60
+    }
+
+    static func hasRecentData(
+        _ hoursByProvider: [String: [String: AIUsageDailyBucket]], validUTCHours: Set<String>
+    ) -> Bool {
+        hoursByProvider.values.contains { buckets in
+            buckets.contains { hour, bucket in
+                validUTCHours.contains(hour) && (bucket.tokens > 0 || bucket.requests > 0 || bucket.cost > 0)
+            }
+        }
+    }
+
+    /// Return the newer receipt first. Remote clocks only break equal-receipt ties.
+    static func compareFreshness(
+        receivedAt: Date?, updatedAt: Date, otherReceivedAt: Date?, otherUpdatedAt: Date
+    ) -> ComparisonResult {
+        switch (receivedAt, otherReceivedAt) {
+        case let (receipt?, otherReceipt?):
+            if receipt != otherReceipt { return receipt.compare(otherReceipt) }
+            let skewTolerance: TimeInterval = 5 * 60
+            let trusted = abs(updatedAt.timeIntervalSince(receipt)) <= skewTolerance
+            let otherTrusted = abs(otherUpdatedAt.timeIntervalSince(receipt)) <= skewTolerance
+            if trusted != otherTrusted { return trusted ? .orderedDescending : .orderedAscending }
+            return trusted ? updatedAt.compare(otherUpdatedAt) : .orderedSame
+        case (.some, nil):
+            return .orderedDescending
+        case (nil, .some):
+            return .orderedAscending
+        case (nil, nil):
+            return updatedAt.compare(otherUpdatedAt)
+        }
+    }
+
+    /// Each duplicate points to another configured entry in the order shown in Settings.
+    static func duplicateTargets(_ machineIDs: [UUID], reportedDeviceIDs: [UUID: String]) -> [UUID: UUID] {
+        var firstByDevice: [String: UUID] = [:]
+        var duplicates: [UUID: UUID] = [:]
+        for machineID in machineIDs {
+            guard let raw = reportedDeviceIDs[machineID], !raw.isEmpty else { continue }
+            let deviceID = sanitizeDeviceID(raw)
+            if let first = firstByDevice[deviceID] {
+                guard first != machineID else { continue }
+                duplicates[machineID] = first
+                if duplicates[first] == nil { duplicates[first] = machineID }
+            } else {
+                firstByDevice[deviceID] = machineID
+            }
+        }
+        return duplicates
+    }
+
+    /// Names and receipt times align with payload indices. Equal freshness keeps the first input.
     static func normalizePeerPayloads(
         _ payloads: [Data],
         excludingDeviceID: String,
-        displayNames: [String?] = []
+        displayNames: [String?] = [],
+        receivedAt: [Date?] = [],
+        validUTCHours: Set<String>? = nil
     ) -> PeerReadResult {
         let excludedID = sanitizeDeviceID(excludingDeviceID)
         let decoder = makeDecoder()
-        var selected: [String: (snapshot: AIUsageDeviceSyncSnapshot, name: String?)] = [:]
+        var selected: [String: (snapshot: AIUsageDeviceSyncSnapshot, name: String?, receivedAt: Date?)] = [:]
         var ignoredFileCount = 0
 
         for (index, payload) in payloads.enumerated() {
@@ -214,10 +273,15 @@ enum AIUsageMultiDeviceSync {
             }
             let peerID = sanitizeDeviceID(snapshot.deviceID)
             guard peerID != excludedID else { continue }
-            if let old = selected[peerID], old.snapshot.updatedAt >= snapshot.updatedAt { continue }
+            let receipt = receivedAt.indices.contains(index) ? receivedAt[index] : nil
+            if let old = selected[peerID],
+               compareFreshness(
+                receivedAt: receipt, updatedAt: snapshot.updatedAt,
+                otherReceivedAt: old.receivedAt, otherUpdatedAt: old.snapshot.updatedAt
+               ) != .orderedDescending { continue }
             let name = displayNames.indices.contains(index)
                 ? displayNames[index]?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-            selected[peerID] = (snapshot, name?.isEmpty == false ? name : nil)
+            selected[peerID] = (snapshot, name?.isEmpty == false ? name : nil, receipt)
         }
 
         var combined: [String: [String: AIUsageDailyBucket]] = [:]
@@ -238,7 +302,7 @@ enum AIUsageMultiDeviceSync {
                 var destMap = combined[providerID] ?? [:]
 
                 for (utcHourKey, syncBucket) in hourMap {
-                    let tokens = min(1_000_000_000_000, max(0, syncBucket.tokens))
+                    let tokens = min(AIUsageLogInput.tokenLimit, max(0, syncBucket.tokens))
                     let requests = min(10_000_000, max(0, syncBucket.requests))
                     let cost = syncBucket.costUSD.isFinite ? min(1_000_000, max(0, syncBucket.costUSD)) : 0
                     guard tokens > 0 || requests > 0 || cost > 0 else { continue }
@@ -263,10 +327,14 @@ enum AIUsageMultiDeviceSync {
             }
 
             let name = entry.name ?? displayName(for: snapshot, peerID: peerID)
-            trendSources.append(DeviceTrendSource(
-                deviceID: peerID, displayName: name, platform: snapshot.platform,
-                updatedAt: snapshot.updatedAt, utcHoursByProvider: peerHours
-            ))
+            let recent = validUTCHours.map { hasRecentData(peerHours, validUTCHours: $0) } ?? true
+            if recent {
+                trendSources.append(DeviceTrendSource(
+                    deviceID: peerID, displayName: name, platform: snapshot.platform,
+                    updatedAt: snapshot.updatedAt, utcHoursByProvider: peerHours,
+                    receivedAt: entry.receivedAt
+                ))
+            }
             peers.append(
                 AIUsageSyncedDeviceSummary(
                     deviceID: peerID,
@@ -274,15 +342,17 @@ enum AIUsageMultiDeviceSync {
                     platform: snapshot.platform,
                     updatedAt: snapshot.updatedAt,
                     providerCount: activeProviders,
-                    totalTokens: peerTokens
+                    totalTokens: peerTokens,
+                    receivedAt: entry.receivedAt,
+                    hasRecentData: recent
                 )
             )
         }
 
         peers.sort { lhs, rhs in
             comesBefore(
-                updatedAt: lhs.updatedAt, name: lhs.deviceName, id: lhs.deviceID,
-                otherUpdatedAt: rhs.updatedAt, otherName: rhs.deviceName, otherID: rhs.deviceID
+                receivedAt: lhs.receivedAt, updatedAt: lhs.updatedAt, name: lhs.deviceName, id: lhs.deviceID,
+                otherReceivedAt: rhs.receivedAt, otherUpdatedAt: rhs.updatedAt, otherName: rhs.deviceName, otherID: rhs.deviceID
             )
         }
 
@@ -293,10 +363,14 @@ enum AIUsageMultiDeviceSync {
     }
 
     private static func comesBefore(
-        updatedAt: Date, name: String, id: String,
-        otherUpdatedAt: Date, otherName: String, otherID: String
+        receivedAt: Date?, updatedAt: Date, name: String, id: String,
+        otherReceivedAt: Date?, otherUpdatedAt: Date, otherName: String, otherID: String
     ) -> Bool {
-        if updatedAt != otherUpdatedAt { return updatedAt > otherUpdatedAt }
+        let freshness = compareFreshness(
+            receivedAt: receivedAt, updatedAt: updatedAt,
+            otherReceivedAt: otherReceivedAt, otherUpdatedAt: otherUpdatedAt
+        )
+        if freshness != .orderedSame { return freshness == .orderedDescending }
         let order = name.localizedCaseInsensitiveCompare(otherName)
         if order != .orderedSame { return order == .orderedAscending }
         return id < otherID
@@ -306,8 +380,8 @@ enum AIUsageMultiDeviceSync {
     static func selectableTrendPeers(_ peers: [DeviceTrendSource]) -> [DeviceTrendSource] {
         Array(peers.sorted { lhs, rhs in
             comesBefore(
-                updatedAt: lhs.updatedAt, name: lhs.displayName, id: lhs.deviceID,
-                otherUpdatedAt: rhs.updatedAt, otherName: rhs.displayName, otherID: rhs.deviceID
+                receivedAt: lhs.receivedAt, updatedAt: lhs.updatedAt, name: lhs.displayName, id: lhs.deviceID,
+                otherReceivedAt: rhs.receivedAt, otherUpdatedAt: rhs.updatedAt, otherName: rhs.displayName, otherID: rhs.deviceID
             )
         }.prefix(maxTrendPeers))
     }

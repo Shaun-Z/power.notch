@@ -1,0 +1,390 @@
+{
+  "fixture": "powernotch-usage-log-parity",
+  "version": 1,
+  "note": "Materialised relative to the current UTC hour by both the Swift and the Python side; see README.md.",
+  "files": [
+    {
+      "path": ".claude/projects/p1/claude-a.jsonl",
+      "lines": [
+        {
+          "timestamp": "{T-1:50}",
+          "requestId": "req_1",
+          "message": {
+            "id": "msg_1",
+            "model": "claude-opus-4-5-20251101",
+            "usage": {
+              "input_tokens": 1000,
+              "output_tokens": 10,
+              "cache_read_input_tokens": 200,
+              "cache_creation_input_tokens": 0
+            }
+          }
+        },
+        {
+          "timestamp": "{T-1:49}",
+          "requestId": "req_1",
+          "message": {
+            "id": "msg_1",
+            "model": "claude-opus-4-5-20251101",
+            "usage": {
+              "input_tokens": 1000,
+              "output_tokens": 400,
+              "cache_read_input_tokens": 200,
+              "cache_creation_input_tokens": 0
+            }
+          }
+        },
+        {
+          "timestamp": "{T-1:48}",
+          "requestId": "req_syn",
+          "message": {
+            "id": "msg_syn",
+            "model": "<synthetic>",
+            "usage": {
+              "input_tokens": 99999,
+              "output_tokens": 99999
+            }
+          }
+        },
+        {
+          "timestamp": "{T-2:40}",
+          "requestId": "req_2",
+          "message": {
+            "id": "msg_2",
+            "model": "claude-haiku-4-5",
+            "usage": {
+              "input_tokens": 2000,
+              "output_tokens": 500,
+              "cache_read_input_tokens": 0,
+              "cache_creation_input_tokens": 1000,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 400,
+                "ephemeral_1h_input_tokens": 600
+              }
+            }
+          }
+        },
+        {
+          "timestamp": "{T-3:00+02:00.500}",
+          "requestId": "req_3",
+          "message": {
+            "id": "msg_3",
+            "model": "claude-sonnet-4-6",
+            "usage": {
+              "input_tokens": 500,
+              "output_tokens": 100
+            }
+          }
+        },
+        {
+          "timestamp": "{T-49:10}",
+          "requestId": "req_edge_in",
+          "message": {
+            "id": "msg_edge_in",
+            "model": "claude-opus-4-5",
+            "usage": {
+              "input_tokens": 10,
+              "output_tokens": 10
+            }
+          }
+        },
+        {
+          "timestamp": "{T-50:10}",
+          "requestId": "req_edge_out",
+          "message": {
+            "id": "msg_edge_out",
+            "model": "claude-opus-4-5",
+            "usage": {
+              "input_tokens": 20,
+              "output_tokens": 20
+            }
+          }
+        }
+      ]
+    },
+    {
+      "path": ".claude/projects/p2/claude-b.jsonl",
+      "lines": [
+        {
+          "timestamp": "{T-1:49}",
+          "requestId": "req_1",
+          "message": {
+            "id": "msg_1",
+            "model": "claude-opus-4-5-20251101",
+            "usage": {
+              "input_tokens": 1000,
+              "output_tokens": 400,
+              "cache_read_input_tokens": 200,
+              "cache_creation_input_tokens": 0
+            }
+          }
+        },
+        {
+          "timestamp": "{T-1:30}",
+          "requestId": "req_4",
+          "message": {
+            "id": "msg_4",
+            "model": "claude-opus-4-5",
+            "usage": {
+              "input_tokens": 1000,
+              "output_tokens": 100
+            }
+          }
+        }
+      ]
+    },
+    {
+      "path": ".claude/projects/p3/claude-badbytes.jsonl",
+      "lines": [
+        {
+          "timestamp": "{T-1:20}",
+          "requestId": "req_7",
+          "message": {
+            "id": "msg_7",
+            "model": "claude-opus-4-5",
+            "usage": {
+              "input_tokens": 50,
+              "output_tokens": 50
+            }
+          }
+        },
+        {
+          "kind": "bytesTemplate",
+          "template": "{\"timestamp\":\"@@TS1@@\",\"requestId\":\"req_8\",\"message\":{\"id\":\"msg_8\",\"model\":\"claude-opus-4-5\",\"content\":\"@@FF@@\",\"usage\":{\"input_tokens\":60,\"output_tokens\":60}}}"
+        },
+        {
+          "kind": "bytesTemplate",
+          "template": "{\"timestamp\":\"@@TS1@@\",\"message\":{\"id\":\"msg_trunc\",\"usage\":{\"input_tokens\":9"
+        },
+        {
+          "timestamp": "{T-1:10}",
+          "requestId": "req_9",
+          "message": {
+            "id": "msg_9",
+            "model": "claude-opus-4-5",
+            "usage": {
+              "input_tokens": 70,
+              "output_tokens": 70
+            }
+          }
+        }
+      ]
+    },
+    {
+      "path": ".codex/sessions/codex-a.jsonl",
+      "lines": [
+        {
+          "timestamp": "{T-4:10}",
+          "type": "turn_context",
+          "payload": {
+            "model": "gpt-5-mini"
+          }
+        },
+        {
+          "timestamp": "{T-4:09}",
+          "payload": {
+            "type": "token_count",
+            "info": {
+              "total_token_usage": {
+                "total_tokens": 1500000
+              },
+              "last_token_usage": {
+                "input_tokens": 1000000,
+                "cached_input_tokens": 0,
+                "output_tokens": 500000,
+                "total_tokens": 1500000
+              }
+            }
+          }
+        },
+        {
+          "timestamp": "{T-5:10}",
+          "type": "turn_context",
+          "payload": {
+            "model": "gpt-5"
+          }
+        },
+        {
+          "timestamp": "{T-5:09}",
+          "payload": {
+            "type": "token_count",
+            "info": {
+              "total_token_usage": {
+                "total_tokens": 1600000
+              },
+              "last_token_usage": {
+                "input_tokens": 100000,
+                "cached_input_tokens": 0,
+                "output_tokens": 0,
+                "total_tokens": 100000
+              }
+            }
+          }
+        },
+        {
+          "timestamp": "{T-6:10}",
+          "payload": {
+            "type": "token_count",
+            "info": {
+              "total_token_usage": {
+                "total_tokens": 200000
+              },
+              "last_token_usage": {
+                "input_tokens": 150000,
+                "cached_input_tokens": 0,
+                "output_tokens": 50000,
+                "total_tokens": 200000
+              }
+            }
+          }
+        },
+        {
+          "timestamp": "{T-7:10}",
+          "payload": {
+            "type": "token_count",
+            "info": {
+              "last_token_usage": {
+                "input_tokens": 10000,
+                "cached_input_tokens": 0,
+                "output_tokens": 5000,
+                "total_tokens": 15000
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "path": ".claude/projects/p9/claude-extremes.jsonl",
+      "lines": [
+        {
+          "timestamp": "{T-46:10}",
+          "requestId": "req_huge",
+          "message": {
+            "id": "msg_huge",
+            "model": "claude-opus-4-5",
+            "usage": {
+              "input_tokens": 1e+19,
+              "output_tokens": 0
+            }
+          }
+        },
+        {
+          "timestamp": "{T-47:10}",
+          "requestId": "req_max",
+          "message": {
+            "id": "msg_max",
+            "model": "claude-opus-4-5",
+            "usage": {
+              "input_tokens": 9223372036854775807,
+              "output_tokens": 5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "path": ".claude/projects/p4/claude-coercion.jsonl",
+      "lines": [
+        {
+          "timestamp": "{T-8:10}",
+          "requestId": "req_frac",
+          "message": {
+            "id": "msg_frac",
+            "model": "claude-opus-4-5",
+            "usage": {
+              "input_tokens": 100.9,
+              "output_tokens": 0
+            }
+          }
+        },
+        {
+          "timestamp": "{T-9:10}",
+          "requestId": "req_bool",
+          "message": {
+            "id": "msg_bool",
+            "model": "claude-opus-4-5",
+            "usage": {
+              "input_tokens": true,
+              "output_tokens": null
+            }
+          }
+        },
+        {
+          "timestamp": "{T-10:10}",
+          "requestId": "req_str",
+          "message": {
+            "id": "msg_str",
+            "model": "claude-opus-4-5",
+            "usage": {
+              "input_tokens": "12345",
+              "output_tokens": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "path": ".claude/projects/p5/claude-crlf.jsonl",
+      "lines": [
+        {
+          "timestamp": "{T-11:10}",
+          "requestId": "req_crlf1",
+          "message": {
+            "id": "msg_crlf1",
+            "model": "claude-opus-4-5",
+            "usage": {
+              "input_tokens": 10,
+              "output_tokens": 10
+            }
+          },
+          "separator": "\r\n"
+        },
+        {
+          "timestamp": "{T-11:9}",
+          "requestId": "req_crlf2",
+          "message": {
+            "id": "msg_crlf2",
+            "model": "claude-opus-4-5",
+            "usage": {
+              "input_tokens": 10,
+              "output_tokens": 10
+            }
+          },
+          "separator": "\r\n"
+        }
+      ]
+    },
+    {
+      "path": ".claude/projects/p6/claude-lonecr.jsonl",
+      "lines": [
+        {
+          "timestamp": "{T-12:10}",
+          "requestId": "req_cr1",
+          "message": {
+            "id": "msg_cr1",
+            "model": "claude-opus-4-5",
+            "usage": {
+              "input_tokens": 20,
+              "output_tokens": 20
+            }
+          },
+          "separator": "\r"
+        },
+        {
+          "timestamp": "{T-12:9}",
+          "requestId": "req_cr2",
+          "message": {
+            "id": "msg_cr2",
+            "model": "claude-opus-4-5",
+            "usage": {
+              "input_tokens": 20,
+              "output_tokens": 20
+            }
+          },
+          "separator": "\r"
+        }
+      ]
+    }
+  ]
+}

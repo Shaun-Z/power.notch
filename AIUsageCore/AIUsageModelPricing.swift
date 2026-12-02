@@ -150,7 +150,20 @@ public enum AIUsageModelPricing {
         cacheWrite1h: Int64 = 0,
         output: Int64
     ) -> Double {
-        let r = rate(for: model)
+        estimateUSD(
+            rate: rate(for: model), uncachedInput: uncachedInput, cachedInput: cachedInput,
+            cacheWrite5m: cacheWrite5m, cacheWrite1h: cacheWrite1h, output: output
+        )
+    }
+
+    static func estimateUSD(
+        rate: Rate,
+        uncachedInput: Int64,
+        cachedInput: Int64,
+        cacheWrite5m: Int64 = 0,
+        cacheWrite1h: Int64 = 0,
+        output: Int64
+    ) -> Double {
         let inTokens = Double(max(0, uncachedInput))
         let cachedTokens = Double(max(0, cachedInput))
         let write5mTokens = Double(max(0, cacheWrite5m))
@@ -158,11 +171,11 @@ public enum AIUsageModelPricing {
         let outTokens = Double(max(0, output))
 
         return (
-            inTokens * r.input
-                + cachedTokens * r.cachedInput
-                + write5mTokens * r.cacheWrite5m
-                + write1hTokens * r.cacheWrite1h
-                + outTokens * r.output
+            inTokens * rate.input
+                + cachedTokens * rate.cachedInput
+                + write5mTokens * rate.cacheWrite5m
+                + write1hTokens * rate.cacheWrite1h
+                + outTokens * rate.output
         ) / 1_000_000.0
     }
 }

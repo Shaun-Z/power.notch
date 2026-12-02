@@ -9,6 +9,8 @@ final class AIUsageRemoteCoordinator: ObservableObject {
     struct Status: Codable {
         var lastAttempt: Date?
         var lastSuccess: Date?
+        var snapshotUpdatedAt: Date?
+        var snapshotPlatform: String?
         var lastError: String?
         var reportedDeviceID: String?
         var connectionMessage: String?
@@ -208,6 +210,8 @@ final class AIUsageRemoteCoordinator: ObservableObject {
                     try AIUsageRemoteSnapshotStore.writePeer(data, for: id)
                     cacheWrite = "ok"
                     statuses[id, default: Status()].lastSuccess = Date()
+                    statuses[id, default: Status()].snapshotUpdatedAt = snapshot.updatedAt
+                    statuses[id, default: Status()].snapshotPlatform = snapshot.platform
                     statuses[id, default: Status()].lastError = nil
                     if operation == .test {
                         statuses[id, default: Status()].connectionMessage = "Connected. The remote usage snapshot is valid."

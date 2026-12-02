@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A17600000000000000000001 /* AIUsageHistoryCollection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17600000000000000000002 /* AIUsageHistoryCollection.swift */; };
 		A17000000000000000000056 /* powernotch-usage-sync.py in Resources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000057 /* powernotch-usage-sync.py */; };
 		A17000000000000000000054 /* AIUsageRemoteCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000055 /* AIUsageRemoteCoordinator.swift */; };
 		A17000000000000000000052 /* AIUsageRemoteSnapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000053 /* AIUsageRemoteSnapshots.swift */; };
@@ -174,6 +175,8 @@
 		A17000000000000000000015 /* CodexCredits.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000004 /* CodexCredits.swift */; };
 		A17000000000000000000016 /* CurrencyRates.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000005 /* CurrencyRates.swift */; };
 		A17000000000000000000018 /* TrendWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000006 /* TrendWindow.swift */; };
+		A17800000000000000000001 /* TrendWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000006 /* TrendWindow.swift */; };
+		A17800000000000000000002 /* TrendWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000006 /* TrendWindow.swift */; };
 		A17000000000000000000019 /* AIUsageModelPricing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000007 /* AIUsageModelPricing.swift */; };
 		A1700000000000000000001A /* ClaudeUsageLogParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000008 /* ClaudeUsageLogParser.swift */; };
 		A1700000000000000000001B /* AIUsageMultiDeviceSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000009 /* AIUsageMultiDeviceSync.swift */; };
@@ -235,6 +238,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A17600000000000000000002 /* AIUsageHistoryCollection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIUsageHistoryCollection.swift; sourceTree = "<group>"; };
 		A17000000000000000000057 /* powernotch-usage-sync.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; name = powernotch-usage-sync.py; path = scripts/powernotch-usage-sync.py; sourceTree = "SOURCE_ROOT"; };
 		A17000000000000000000055 /* AIUsageRemoteCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AIUsageRemoteCoordinator.swift; path = AIUsageRemoteCoordinator.swift; sourceTree = "<group>"; };
 		A17000000000000000000053 /* AIUsageRemoteSnapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AIUsageRemoteSnapshots.swift; path = AIUsageRemoteSnapshots.swift; sourceTree = "<group>"; };
@@ -904,6 +908,7 @@
 			isa = PBXGroup;
 			children = (
 				A47000000000000000000001 /* SQLiteReadOnlyOpener.swift */,
+				A17600000000000000000002 /* AIUsageHistoryCollection.swift */,
 				A17000000000000000000001 /* AIUsageHistoryModels.swift */,
 				A27000000000000000000001 /* SubprocessStreamUtilities.swift */,
                 A37000000000000000000001 /* SecretAndSQLiteUtilities.swift */,
@@ -1149,6 +1154,7 @@
 				A18000000000000000000011 /* NetEaseMusicLibrary.swift in Sources */,
 				A18000000000000000000012 /* NetEaseMusicController.swift in Sources */,
 				A47000000000000000000002 /* SQLiteReadOnlyOpener.swift in Sources */,
+				A17600000000000000000001 /* AIUsageHistoryCollection.swift in Sources */,
 				A17000000000000000000011 /* AIUsageHistoryModels.swift in Sources */,
 				A27000000000000000000002 /* SubprocessStreamUtilities.swift in Sources */,
                 A37000000000000000000002 /* SecretAndSQLiteUtilities.swift in Sources */,
@@ -1297,6 +1303,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A17000000000000000000014 /* AIUsageHistoryModels.swift in Sources */,
+				A17800000000000000000001 /* TrendWindow.swift in Sources */,
 				A17000000000000000000017 /* CurrencyRates.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1306,6 +1313,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1A00000000000000000000B /* AIUsageHistoryModels.swift in Sources */,
+				A17800000000000000000002 /* TrendWindow.swift in Sources */,
 				A1A00000000000000000000C /* CurrencyRates.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

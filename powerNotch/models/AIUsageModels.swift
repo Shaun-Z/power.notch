@@ -7,6 +7,7 @@
 
 import AppKit
 import Foundation
+import LocalAuthentication
 import Security
 import SwiftUI
 
@@ -888,12 +889,14 @@ enum AIUsageKeychainStore {
 
     /// Attributes only; never request secret data or display authentication UI.
     static func externalGenericPasswordExists(service: String) -> Bool {
+        let context = LAContext()
+        context.interactionNotAllowed = true
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecReturnAttributes as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
-            kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail
+            kSecUseAuthenticationContext as String: context
         ]
         return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
     }
