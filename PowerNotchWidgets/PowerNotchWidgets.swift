@@ -992,16 +992,17 @@ private struct LargeTrendCard: View {
     }
 
     private struct IndexedPoint: Identifiable {
+        let id: String
         let index: Double
         let shortDateLabel: String
         let value: Double
-
-        var id: Double { index }
     }
 
     private func chartPoints(for history: [AIUsageWidgetDailyPoint]) -> [IndexedPoint] {
         history.enumerated().map { idx, pt in
             IndexedPoint(
+                // Older local-only payloads can contain the same key twice on a fall-back day.
+                id: pt.absoluteHourKey ?? "\(idx):\(pt.id)",
                 index: Double(idx),
                 shortDateLabel: pt.shortDateLabel,
                 value: selectedMetric.value(for: pt)

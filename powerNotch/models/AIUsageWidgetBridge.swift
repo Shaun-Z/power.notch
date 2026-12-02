@@ -27,6 +27,7 @@ enum AIUsageWidgetSync {
         showRemainingPercent: Bool,
         hideAccountEmails: Bool
     ) {
+        let timeZone = TimeZone.current
         let opaqueIDSalt: String? = {
             guard !deviceHistories.isEmpty else { return nil }
             if let saved = Defaults[.aiUsageWidgetDeviceIDSalt] { return saved }
@@ -106,12 +107,22 @@ enum AIUsageWidgetSync {
                 ringGroups: groups,
                 balance: widgetBalance,
                 dailyHistory: history,
-                hourlyHistory: hourlyHistory,
+                hourlyHistory: hourlyHistory.map { $0.widgetHour(in: timeZone) },
                 costCurrencySymbol: currencySymbol,
                 deviceHistories: deviceHistories[provider].map {
                     AIUsageWidgetDeviceSelection.labeledHistories(
                         $0, hideDeviceNames: hideAccountEmails, opaqueIDSalt: opaqueIDSalt
-                    )
+                    ).map { history in
+                        AIUsageWidgetDeviceHistory(
+                            deviceID: history.deviceID,
+                            displayName: history.displayName,
+                            platform: history.platform,
+                            isLocal: history.isLocal,
+                            updatedAt: history.updatedAt,
+                            dailyHistory: history.dailyHistory,
+                            hourlyHistory: history.hourlyHistory.map { $0.widgetHour(in: timeZone) }
+                        )
+                    }
                 }
             )
         }

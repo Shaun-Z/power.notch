@@ -15,7 +15,7 @@ enum AIUsageTrendWindow {
     /// Hour buckets carry the hour as an ISO-style suffix, so a key can never be mistaken for a day.
     static let hourFormat = "yyyy-MM-dd'T'HH"
 
-    private static let absoluteHourLabelParser = absoluteHourFormatter()
+    private static let absoluteHourParser = absoluteHourFormatter()
 
     static func absoluteHourFormatter() -> DateFormatter {
         var utc = Calendar(identifier: .gregorian)
@@ -34,6 +34,17 @@ enum AIUsageTrendWindow {
         }
     }
 
+    /// The local hour key understood by widget extensions that predate absolute-hour keys.
+    static func legacyHourKey(for absoluteHourKey: String, timeZone: TimeZone = .current) -> String? {
+        guard let date = absoluteHourDate(for: absoluteHourKey) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let components = calendar.dateComponents([.year, .month, .day, .hour], from: date)
+        guard let year = components.year, let month = components.month,
+              let day = components.day, let hour = components.hour else { return nil }
+        return String(format: "%04d-%02d-%02dT%02d", year, month, day, hour)
+    }
+
     /// Legacy widget payloads stored the local hour directly and did not carry a timezone.
     static func hourLabel(for key: String, timeZone: TimeZone = .current) -> String? {
         guard let separator = key.firstIndex(of: "T") else { return nil }
@@ -41,13 +52,17 @@ enum AIUsageTrendWindow {
         if hour.count == 2, let number = Int(hour), (0..<24).contains(number) {
             return "\(hour):00"
         }
-        guard key.count == 14, key.hasSuffix("Z"),
-              let date = absoluteHourLabelParser.date(from: key) else { return nil }
+        guard let date = absoluteHourDate(for: key) else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         let components = calendar.dateComponents([.hour, .minute], from: date)
         guard let hour = components.hour, let minute = components.minute else { return nil }
         return String(format: "%02d:%02d", hour, minute)
+    }
+
+    private static func absoluteHourDate(for key: String) -> Date? {
+        guard key.count == 14, key.hasSuffix("Z") else { return nil }
+        return absoluteHourParser.date(from: key)
     }
 
     static func dayFormatter(calendar: Calendar = .current) -> DateFormatter {

@@ -162,16 +162,21 @@ struct AIUsageLedgerEntry: Codable, Sendable {
 
 struct AIUsageWidgetDailyPoint: Codable, Identifiable, Sendable, Equatable {
     let dayKey: String
+    let absoluteHourKey: String?
     let tokens: Int64
     let requests: Int
     let costs: [AIUsageCost]
     let selectedCost: AIUsageCost?
 
-    var id: String { dayKey }
+    var id: String { absoluteHourKey ?? dayKey }
     var cost: Double { selectedCost?.amount ?? 0 }
 
-    init(dayKey: String, tokens: Int64, requests: Int, costs: [AIUsageCost], selectedCost: AIUsageCost? = nil) {
+    init(
+        dayKey: String, absoluteHourKey: String? = nil, tokens: Int64, requests: Int,
+        costs: [AIUsageCost], selectedCost: AIUsageCost? = nil
+    ) {
         self.dayKey = dayKey
+        self.absoluteHourKey = absoluteHourKey
         self.tokens = tokens
         self.requests = requests
         self.costs = costs
@@ -185,12 +190,13 @@ struct AIUsageWidgetDailyPoint: Codable, Identifiable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case dayKey, tokens, cost, requests, costs, selectedCost
+        case dayKey, absoluteHourKey, tokens, cost, requests, costs, selectedCost
     }
 
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         dayKey = try values.decode(String.self, forKey: .dayKey)
+        absoluteHourKey = try values.decodeIfPresent(String.self, forKey: .absoluteHourKey)
         tokens = try values.decode(Int64.self, forKey: .tokens)
         requests = try values.decode(Int.self, forKey: .requests)
         costs = try values.decodeIfPresent([AIUsageCost].self, forKey: .costs) ?? []
@@ -201,6 +207,7 @@ struct AIUsageWidgetDailyPoint: Codable, Identifiable, Sendable, Equatable {
     func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(dayKey, forKey: .dayKey)
+        try values.encodeIfPresent(absoluteHourKey, forKey: .absoluteHourKey)
         try values.encode(tokens, forKey: .tokens)
         try values.encode(requests, forKey: .requests)
         try values.encode(costs, forKey: .costs)
@@ -209,9 +216,20 @@ struct AIUsageWidgetDailyPoint: Codable, Identifiable, Sendable, Equatable {
         try values.encode(cost, forKey: .cost)
     }
 
+    /// Keep the UTC identity while emitting the local key that older extensions display.
+    func widgetHour(in timeZone: TimeZone) -> Self {
+        guard let localKey = AIUsageTrendWindow.legacyHourKey(for: id, timeZone: timeZone) else { return self }
+        return Self(
+            dayKey: localKey, absoluteHourKey: id, tokens: tokens, requests: requests,
+            costs: costs, selectedCost: selectedCost
+        )
+    }
+
+    var shortDateLabel: String { shortDateLabel(timeZone: .current) }
+
     /// Short local labels for daily, absolute-hour, and legacy local-hour buckets.
-    var shortDateLabel: String {
-        if let label = AIUsageTrendWindow.hourLabel(for: dayKey) {
+    func shortDateLabel(timeZone: TimeZone) -> String {
+        if let label = AIUsageTrendWindow.hourLabel(for: id, timeZone: timeZone) {
             return label
         }
         let parts = dayKey.split(separator: "-")
@@ -255,7 +273,8 @@ enum AIUsageCostSeries {
         }
         return points.map { point in
             AIUsageWidgetDailyPoint(
-                dayKey: point.dayKey, tokens: point.tokens, requests: point.requests,
+                dayKey: point.dayKey, absoluteHourKey: point.absoluteHourKey,
+                tokens: point.tokens, requests: point.requests,
                 costs: point.costs, selectedCost: nil
             )
         }
@@ -329,6 +348,7 @@ enum AIUsageCostSeries {
 
             return AIUsageWidgetDailyPoint(
                 dayKey: point.dayKey,
+                absoluteHourKey: point.absoluteHourKey,
                 tokens: point.tokens,
                 requests: point.requests,
                 costs: point.costs,
