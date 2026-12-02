@@ -11,6 +11,7 @@
 		A17000000000000000000054 /* AIUsageRemoteCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000055 /* AIUsageRemoteCoordinator.swift */; };
 		A17000000000000000000052 /* AIUsageRemoteSnapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000053 /* AIUsageRemoteSnapshots.swift */; };
 		A17000000000000000000050 /* AIUsageRemoteMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000051 /* AIUsageRemoteMachine.swift */; };
+		A17300000000000000000030 /* AIUsageFlightTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17300000000000000000031 /* AIUsageFlightTarget.swift */; };
 		A17000000000000000000030 /* AIUsageCredential.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000031 /* AIUsageCredential.swift */; };
 		A47000000000000000000002 /* SQLiteReadOnlyOpener.swift in Sources */ = {isa = PBXBuildFile; fileRef = A47000000000000000000001 /* SQLiteReadOnlyOpener.swift */; };
 		A47000000000000000000003 /* SQLiteReadOnlyOpener.swift in Sources */ = {isa = PBXBuildFile; fileRef = A47000000000000000000001 /* SQLiteReadOnlyOpener.swift */; };
@@ -238,6 +239,7 @@
 		A17000000000000000000055 /* AIUsageRemoteCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AIUsageRemoteCoordinator.swift; path = AIUsageRemoteCoordinator.swift; sourceTree = "<group>"; };
 		A17000000000000000000053 /* AIUsageRemoteSnapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AIUsageRemoteSnapshots.swift; path = AIUsageRemoteSnapshots.swift; sourceTree = "<group>"; };
 		A17000000000000000000051 /* AIUsageRemoteMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AIUsageRemoteMachine.swift; path = AIUsageCore/AIUsageRemoteMachine.swift; sourceTree = "SOURCE_ROOT"; };
+		A17300000000000000000031 /* AIUsageFlightTarget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIUsageFlightTarget.swift; sourceTree = "<group>"; };
 		A17000000000000000000031 /* AIUsageCredential.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIUsageCredential.swift; sourceTree = "<group>"; };
 		A47000000000000000000001 /* SQLiteReadOnlyOpener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SQLiteReadOnlyOpener.swift; sourceTree = "<group>"; };
         A37000000000000000000001 /* SecretAndSQLiteUtilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretAndSQLiteUtilities.swift; sourceTree = "<group>"; };
@@ -913,6 +915,7 @@
 				A17000000000000000000007 /* AIUsageModelPricing.swift */,
 				A17000000000000000000008 /* ClaudeUsageLogParser.swift */,
 				A17000000000000000000009 /* AIUsageMultiDeviceSync.swift */,
+				A17300000000000000000031 /* AIUsageFlightTarget.swift */,
 				A17000000000000000000031 /* AIUsageCredential.swift */,
 				A17000000000000000000051 /* AIUsageRemoteMachine.swift */,
 			);
@@ -1157,6 +1160,7 @@
 				A17000000000000000000019 /* AIUsageModelPricing.swift in Sources */,
 				A1700000000000000000001A /* ClaudeUsageLogParser.swift in Sources */,
 				A1700000000000000000001B /* AIUsageMultiDeviceSync.swift in Sources */,
+				A17300000000000000000030 /* AIUsageFlightTarget.swift in Sources */,
 				A17000000000000000000030 /* AIUsageCredential.swift in Sources */,
 				A17000000000000000000054 /* AIUsageRemoteCoordinator.swift in Sources */,
 				A17000000000000000000052 /* AIUsageRemoteSnapshots.swift in Sources */,

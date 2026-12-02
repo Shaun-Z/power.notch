@@ -486,13 +486,14 @@ struct ContentView: View {
         if isOpen {
             return aiUsageFlightHasClosedAnchor
         } else {
-            return aiUsageFlightHasOpenAnchor && aiUsageFlightHasClosedAnchor
+            return aiUsageFlightHasClosedAnchor && (aiUsageFlightHasOpenAnchor || isAIUsageFlightTransitioning)
         }
     }
 
     private func handleAIUsageNotchStateChange(_ newState: NotchState) {
         aiUsageFlightResetTask?.cancel()
         let newIsOpen = newState == .open
+        AIUsageFlightDiagnostics.logger.debug("event=1 time=\(ProcessInfo.processInfo.systemUptime, privacy: .public) open=\(newIsOpen ? 1 : 0, privacy: .public) active=\(isAIUsageFlightActive ? 1 : 0, privacy: .public) closedAnchor=\(aiUsageFlightHasClosedAnchor ? 1 : 0, privacy: .public) openAnchor=\(aiUsageFlightHasOpenAnchor ? 1 : 0, privacy: .public)")
         let activeTab = newIsOpen ? coordinator.currentView : settledAIUsageOpenTab
         if newIsOpen {
             settledAIUsageOpenTab = coordinator.currentView
@@ -501,7 +502,7 @@ struct ContentView: View {
             && activeTab == .aiUsage
             && (newIsOpen
                 ? aiUsageFlightHasClosedAnchor
-                : (aiUsageFlightHasOpenAnchor && aiUsageFlightHasClosedAnchor))
+                : (aiUsageFlightHasClosedAnchor && (aiUsageFlightHasOpenAnchor || isAIUsageFlightTransitioning)))
 
         guard canAnimate else {
             isAIUsageFlightTransitioning = false
@@ -746,14 +747,21 @@ struct ContentView: View {
                 NotchAIUsageFlightOverlay(
                     anchors: anchors,
                     proxy: proxy,
+                    settledContentFrame: CGRect(
+                        x: (windowSize.width - openNotchSize.width) / 2 + openConcentricInset,
+                        y: dynamicIslandTopPadding + openConcentricInset + NotchHeaderMetrics.controlHeight + 8,
+                        width: openNotchSize.width - openConcentricInset * 2,
+                        height: openNotchSize.height - openConcentricInset * 2 - NotchHeaderMetrics.controlHeight - 8
+                    ),
                     isOpen: vm.notchState == .open,
-                    isAIUsageTab: coordinator.currentView == .aiUsage,
+                    isAIUsageTab: (vm.notchState == .open ? coordinator.currentView : settledAIUsageOpenTab) == .aiUsage,
                     isFlightActive: isAIUsageFlightActive,
                     gestureProgress: gestureProgress,
                     hasClosedAnchor: $aiUsageFlightHasClosedAnchor,
                     hasOpenAnchor: $aiUsageFlightHasOpenAnchor
                 )
             }
+            .frame(width: windowSize.width, height: windowSize.height, alignment: .top)
             .allowsHitTesting(false)
         }
         .offset(y: dynamicIslandNegativeYOffset)
