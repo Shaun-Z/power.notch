@@ -117,7 +117,7 @@ enum AIProviderID: String, CaseIterable, Identifiable, Codable, Sendable {
         case .codex:
             return "Auto-reads ~/.codex/auth.json or ~/.local/share/opencode/auth.json (openai), or enter an OAuth token."
         case .claude:
-            return "Reads Claude Code login from the macOS Keychain (enable external CLI Keychain reads below), ~/.claude/.credentials.json, ~/.local/share/opencode/auth.json (anthropic), or enter an OAuth token / Admin key (sk-ant-admin...)."
+            return "Automatically reads quota from ~/.claude.json or the Claude CLI. The OAuth fallback uses a local credential file or the opt-in macOS Keychain read. You can also enter an OAuth token or Admin key (sk-ant-admin...)."
         case .antigravity:
             return "Auto-probes `agy --print /usage` CLI & local conversation DBs (~/.gemini/antigravity), or enter a Google Cloud Code OAuth access token."
         case .copilot:
@@ -335,6 +335,10 @@ struct AIUsageRingGroup: Identifiable {
     private static func classifyWindow(_ window: AIUsageRateWindow) -> (poolKey: String, poolLabel: String, slot: WindowSlot) {
         let label = window.label
         let lower = label.lowercased()
+
+        if window.id.hasPrefix("claude_scoped_") {
+            return (window.id, shortSingleLabel(for: window), .other)
+        }
 
         // Named model pools with explicit " 5h" or " Weekly" suffix (e.g. Antigravity)
         if label.hasSuffix(" 5h") {

@@ -179,6 +179,7 @@
 		A17800000000000000000002 /* TrendWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000006 /* TrendWindow.swift */; };
 		A17000000000000000000019 /* AIUsageModelPricing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000007 /* AIUsageModelPricing.swift */; };
 		A1700000000000000000001A /* ClaudeUsageLogParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000008 /* ClaudeUsageLogParser.swift */; };
+		A17000000000000000000061 /* ClaudeUsageStrategy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000062 /* ClaudeUsageStrategy.swift */; };
 		A1700000000000000000001B /* AIUsageMultiDeviceSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000009 /* AIUsageMultiDeviceSync.swift */; };
 		A18100000000000000000001 /* NotchPlaybackPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18100000000000000000002 /* NotchPlaybackPolicy.swift */; };
 		A18000000000000000000011 /* NetEaseMusicLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18000000000000000000001 /* NetEaseMusicLibrary.swift */; };
@@ -399,6 +400,7 @@
 		A17000000000000000000006 /* TrendWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrendWindow.swift; sourceTree = "<group>"; };
 		A17000000000000000000007 /* AIUsageModelPricing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIUsageModelPricing.swift; sourceTree = "<group>"; };
 		A17000000000000000000008 /* ClaudeUsageLogParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeUsageLogParser.swift; sourceTree = "<group>"; };
+		A17000000000000000000062 /* ClaudeUsageStrategy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeUsageStrategy.swift; sourceTree = "<group>"; };
 		A17000000000000000000009 /* AIUsageMultiDeviceSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIUsageMultiDeviceSync.swift; sourceTree = "<group>"; };
 		A18100000000000000000002 /* NotchPlaybackPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchPlaybackPolicy.swift; sourceTree = "<group>"; };
 		A18000000000000000000001 /* NetEaseMusicLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetEaseMusicLibrary.swift; sourceTree = "<group>"; };
@@ -921,6 +923,7 @@
 				A17000000000000000000006 /* TrendWindow.swift */,
 				A17000000000000000000007 /* AIUsageModelPricing.swift */,
 				A17000000000000000000008 /* ClaudeUsageLogParser.swift */,
+				A17000000000000000000062 /* ClaudeUsageStrategy.swift */,
 				A17000000000000000000009 /* AIUsageMultiDeviceSync.swift */,
 				A17300000000000000000031 /* AIUsageFlightTarget.swift */,
 				A17000000000000000000031 /* AIUsageCredential.swift */,
@@ -1169,6 +1172,7 @@
 				A17000000000000000000018 /* TrendWindow.swift in Sources */,
 				A17000000000000000000019 /* AIUsageModelPricing.swift in Sources */,
 				A1700000000000000000001A /* ClaudeUsageLogParser.swift in Sources */,
+				A17000000000000000000061 /* ClaudeUsageStrategy.swift in Sources */,
 				A1700000000000000000001B /* AIUsageMultiDeviceSync.swift in Sources */,
 				A17300000000000000000030 /* AIUsageFlightTarget.swift in Sources */,
 				A17000000000000000000030 /* AIUsageCredential.swift in Sources */,

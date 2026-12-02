@@ -14,6 +14,7 @@ import Foundation
 import SQLite3
 
 private struct AIUsageProviderLedger: Codable, Sendable {
+    var balanceUnitVersion: Int?
     var lastObservedRemaining: Double?
     var lastObservedCurrency: String?
     var lastObservedUsedThisPeriod: Double?
@@ -69,6 +70,16 @@ enum AIUsageHistoryCollector {
             pLedger.daily = pLedger.daily.filter { validKeys.contains($0.key) }
 
             if let balance = snapshot.balance {
+                if balance.remaining != nil || balance.usedThisPeriod != nil,
+                   ClaudeCachedUsagePolicy.requiresLedgerBaselineReset(
+                       providerRawValue: provider.rawValue, balanceUnitVersion: pLedger.balanceUnitVersion
+                   ) {
+                    // Older Claude balances were saved as minor units. Keep daily history and rebase only the observation.
+                    pLedger.lastObservedRemaining = nil
+                    pLedger.lastObservedUsedThisPeriod = nil
+                    pLedger.lastObservedCurrency = nil
+                    pLedger.balanceUnitVersion = ClaudeCachedUsagePolicy.claudeLedgerBalanceUnitVersion
+                }
                 let currency = balance.currency.uppercased()
                 if let remaining = balance.remaining {
                     pLedger.lastObservedUsedThisPeriod = nil
