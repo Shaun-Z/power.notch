@@ -411,6 +411,34 @@ public enum AIUsageWidgetSharedConstants {
             .appendingPathComponent(payloadFileName, isDirectory: false)
     }
 
+    static func ledgerFileURL(
+        groupID: String = appGroupID,
+        homeDirectory: URL? = realHomeDirectoryURL(),
+        applicationSupportDirectory: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+        groupContainer: (String) -> URL? = {
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0)
+        }
+    ) -> URL? {
+        if hasTeamPrefixedAppGroup(groupID), let container = groupContainer(groupID) {
+            return container.appendingPathComponent(ledgerFileName, isDirectory: false)
+        }
+        return applicationSupportRoot(homeDirectory: homeDirectory, applicationSupportDirectory: applicationSupportDirectory)?
+            .appendingPathComponent("powerNotch", isDirectory: true)
+            .appendingPathComponent(ledgerFileName, isDirectory: false)
+    }
+
+    static func legacyLedgerFileURL(
+        homeDirectory: URL? = realHomeDirectoryURL(),
+        applicationSupportDirectory: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+    ) -> URL? {
+        applicationSupportRoot(homeDirectory: homeDirectory, applicationSupportDirectory: applicationSupportDirectory)?
+            .appendingPathComponent(ledgerFileName, isDirectory: false)
+    }
+
+    private static func applicationSupportRoot(homeDirectory: URL?, applicationSupportDirectory: URL?) -> URL? {
+        applicationSupportDirectory ?? homeDirectory?.appendingPathComponent("Library/Application Support", isDirectory: true)
+    }
+
     public static func hasTeamPrefixedAppGroup(_ groupID: String = appGroupID) -> Bool {
         let suffix = ".com.powernotch.app"
         return groupID.hasSuffix(suffix) && groupID.count > suffix.count && !groupID.contains("$(")
@@ -418,6 +446,7 @@ public enum AIUsageWidgetSharedConstants {
     public static let currentSchemaVersion = 4
     public static let widgetKind = "com.powernotch.app.aiUsageWidget"
     public static let payloadFileName = "ai-usage-widget-state.json"
+    private static let ledgerFileName = "ai-usage-daily-ledger.json"
     public static let refreshRequestNotification = Notification.Name("com.powernotch.app.aiUsage.requestRefresh")
     public static var appGroupID: String { resolvedAppGroupID() }
 
@@ -425,6 +454,42 @@ public enum AIUsageWidgetSharedConstants {
         guard let value = infoDictionary?["PowerNotchAppGroup"] as? String else { return "com.powernotch.app" }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty || trimmed.contains("$(") ? "com.powernotch.app" : trimmed
+    }
+}
+
+enum AIUsageWidgetStaleExtensionPolicy {
+    static let executableSuffix = "/PowerNotchWidgetsExtension.appex/Contents/MacOS/PowerNotchWidgetsExtension"
+
+    struct ExpectedBinary: Sendable {
+        let expectedPath: String
+        let expectedDev: Int32
+        let expectedIno: UInt64
+        let diskChangedAt: TimeInterval
+    }
+
+    struct Candidate: Sendable {
+        let pid: Int32
+        let uid: UInt32
+        let executablePath: String
+        let mappedDev: Int32?
+        let mappedIno: UInt64?
+        let startedAt: TimeInterval?
+    }
+
+    static func stalePIDs(
+        expected: ExpectedBinary, candidates: [Candidate], currentPID: Int32, currentUID: UInt32
+    ) -> [Int32] {
+        let stale = candidates.filter { candidate in
+            guard candidate.pid > 0, candidate.pid != currentPID, candidate.uid == currentUID,
+                  candidate.executablePath.hasSuffix(executableSuffix) else { return false }
+            if let dev = candidate.mappedDev, let ino = candidate.mappedIno, ino != 0 {
+                return dev != expected.expectedDev || ino != expected.expectedIno
+            }
+            if candidate.executablePath != expected.expectedPath { return true }
+            guard let startedAt = candidate.startedAt, expected.diskChangedAt > 0 else { return false }
+            return startedAt < expected.diskChangedAt
+        }
+        return Set(stale.map(\.pid)).sorted()
     }
 }
 

@@ -11,6 +11,7 @@
 //
 
 import Foundation
+import os
 import SQLite3
 
 private struct AIUsageProviderLedger: Codable, Sendable {
@@ -31,16 +32,10 @@ enum AIUsageHistoryCollector {
     )
 
     private static let ledgerLock = NSLock()
-    private static let ledgerFileName = "ai-usage-daily-ledger.json"
+    private static let ledgerLogger = Logger(subsystem: "com.powernotch.app", category: "usage-ledger")
 
     private static func ledgerFileURL() -> URL? {
-        if let groupURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: AIUsageWidgetBridgeConstants.appGroupID
-        ) {
-            return groupURL.appendingPathComponent(ledgerFileName, isDirectory: false)
-        }
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent(ledgerFileName, isDirectory: false)
+        AIUsageWidgetSharedConstants.ledgerFileURL()
     }
 
     /// Generates the ordered list of the last `days` local calendar day keys ("YYYY-MM-DD"), oldest first.
@@ -1056,15 +1051,30 @@ enum AIUsageHistoryCollector {
     }
 
     nonisolated private static func loadLedger(from url: URL) -> AIUsagePersistentLedger {
-        guard let data = try? Data(contentsOf: url),
+        let readURL: URL
+        if !AIUsageWidgetSharedConstants.hasTeamPrefixedAppGroup(),
+           !FileManager.default.fileExists(atPath: url.path),
+           let legacyURL = AIUsageWidgetSharedConstants.legacyLedgerFileURL() {
+            readURL = legacyURL
+        } else {
+            readURL = url
+        }
+        guard let data = try? Data(contentsOf: readURL),
               let decoded = try? JSONDecoder().decode(AIUsagePersistentLedger.self, from: data)
         else { return AIUsagePersistentLedger() }
         return decoded
     }
 
     nonisolated private static func saveLedger(_ ledger: AIUsagePersistentLedger, to url: URL) {
-        if let data = try? JSONEncoder().encode(ledger) {
-            try? data.write(to: url, options: .atomic)
+        do {
+            let data = try JSONEncoder().encode(ledger)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            try data.write(to: url, options: .atomic)
+        } catch {
+            ledgerLogger.error("Could not save the usage ledger (error code \((error as NSError).code, privacy: .public)).")
         }
     }
 }
