@@ -40,6 +40,12 @@ jobs:
       env:
         DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
       run: swift test
+    - name: Set up Python 3.9 for collector tests
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      with:
+        python-version: '3.9'
+    - name: Python collector regression tests
+      run: python3 -I -m unittest discover -s scripts/tests -v
     - name: Build without Apple signing credentials
       env:
         DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer

@@ -1,3 +1,5 @@
+import CoreFoundation
+import CryptoKit
 import Foundation
 import Darwin
 
@@ -56,11 +58,57 @@ struct AIUsageCost: Codable, Sendable, Equatable {
     }
 }
 
+enum AIUsageLogInput {
+    static let tokenLimit: Int64 = 1_000_000_000_000
+
+    static func decode(_ data: Data) -> String {
+        String(decoding: data, as: UTF8.self)
+    }
+
+    static func lines(in text: String) -> [Substring] {
+        text.split { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }
+    }
+
+    static func tokenCount(_ raw: Any?) -> Int64 {
+        guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return 0 }
+        let value = number.doubleValue
+        guard value > 0 else { return 0 }
+        // Bound the value before conversion, which would trap for out-of-range doubles.
+        return Int64(min(value, Double(tokenLimit)))
+    }
+}
+
 struct AIUsageDailyBucket: Sendable {
     var tokens: Int64 = 0
     // Local log scanners report USD API-equivalent estimates only.
     var cost: Double = 0
     var requests: Int = 0
+
+    mutating func add(tokens: Int64, requests: Int, costUSD: Double) {
+        self.tokens = Self.saturatingAdd(self.tokens, tokens)
+        self.requests = Self.saturatingAdd(self.requests, requests)
+        cost = Self.saturatingCost(cost, costUSD)
+    }
+
+    static func saturatingAdd<T: FixedWidthInteger>(_ lhs: T, _ rhs: T) -> T {
+        let (sum, overflow) = max(0, lhs).addingReportingOverflow(max(0, rhs))
+        return overflow ? T.max : sum
+    }
+
+    static func saturatingCost(_ lhs: Double, _ rhs: Double) -> Double {
+        let left = lhs.isFinite ? max(0, lhs) : (lhs > 0 ? Double.greatestFiniteMagnitude : 0)
+        let right = rhs.isFinite ? max(0, rhs) : (rhs > 0 ? Double.greatestFiniteMagnitude : 0)
+        let sum = left + right
+        return sum.isFinite ? sum : Double.greatestFiniteMagnitude
+    }
+
+    static func merge(from source: [String: Self], into destination: inout [String: Self]) {
+        for (key, bucket) in source {
+            destination[key, default: Self()].add(
+                tokens: bucket.tokens, requests: bucket.requests, costUSD: bucket.cost
+            )
+        }
+    }
 }
 
 struct AIUsageLedgerEntry: Codable, Sendable {
@@ -114,16 +162,21 @@ struct AIUsageLedgerEntry: Codable, Sendable {
 
 struct AIUsageWidgetDailyPoint: Codable, Identifiable, Sendable, Equatable {
     let dayKey: String
+    let absoluteHourKey: String?
     let tokens: Int64
     let requests: Int
     let costs: [AIUsageCost]
     let selectedCost: AIUsageCost?
 
-    var id: String { dayKey }
+    var id: String { absoluteHourKey ?? dayKey }
     var cost: Double { selectedCost?.amount ?? 0 }
 
-    init(dayKey: String, tokens: Int64, requests: Int, costs: [AIUsageCost], selectedCost: AIUsageCost? = nil) {
+    init(
+        dayKey: String, absoluteHourKey: String? = nil, tokens: Int64, requests: Int,
+        costs: [AIUsageCost], selectedCost: AIUsageCost? = nil
+    ) {
         self.dayKey = dayKey
+        self.absoluteHourKey = absoluteHourKey
         self.tokens = tokens
         self.requests = requests
         self.costs = costs
@@ -137,12 +190,13 @@ struct AIUsageWidgetDailyPoint: Codable, Identifiable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case dayKey, tokens, cost, requests, costs, selectedCost
+        case dayKey, absoluteHourKey, tokens, cost, requests, costs, selectedCost
     }
 
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         dayKey = try values.decode(String.self, forKey: .dayKey)
+        absoluteHourKey = try values.decodeIfPresent(String.self, forKey: .absoluteHourKey)
         tokens = try values.decode(Int64.self, forKey: .tokens)
         requests = try values.decode(Int.self, forKey: .requests)
         costs = try values.decodeIfPresent([AIUsageCost].self, forKey: .costs) ?? []
@@ -153,6 +207,7 @@ struct AIUsageWidgetDailyPoint: Codable, Identifiable, Sendable, Equatable {
     func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(dayKey, forKey: .dayKey)
+        try values.encodeIfPresent(absoluteHourKey, forKey: .absoluteHourKey)
         try values.encode(tokens, forKey: .tokens)
         try values.encode(requests, forKey: .requests)
         try values.encode(costs, forKey: .costs)
@@ -161,11 +216,21 @@ struct AIUsageWidgetDailyPoint: Codable, Identifiable, Sendable, Equatable {
         try values.encode(cost, forKey: .cost)
     }
 
-    /// `"11/23"` for a day bucket, `"14:00"` for an hour bucket (`"2026-11-23T14"`).
-    var shortDateLabel: String {
-        if let separator = dayKey.firstIndex(of: "T") {
-            let hour = dayKey[dayKey.index(after: separator)...]
-            return "\(hour):00"
+    /// Keep the UTC identity while emitting the local key that older extensions display.
+    func widgetHour(in timeZone: TimeZone) -> Self {
+        guard let localKey = AIUsageTrendWindow.legacyHourKey(for: id, timeZone: timeZone) else { return self }
+        return Self(
+            dayKey: localKey, absoluteHourKey: id, tokens: tokens, requests: requests,
+            costs: costs, selectedCost: selectedCost
+        )
+    }
+
+    var shortDateLabel: String { shortDateLabel(timeZone: .current) }
+
+    /// Short local labels for daily, absolute-hour, and legacy local-hour buckets.
+    func shortDateLabel(timeZone: TimeZone) -> String {
+        if let label = AIUsageTrendWindow.hourLabel(for: id, timeZone: timeZone) {
+            return label
         }
         let parts = dayKey.split(separator: "-")
         if parts.count == 3, let month = Int(parts[1]), let day = Int(parts[2]) {
@@ -208,7 +273,8 @@ enum AIUsageCostSeries {
         }
         return points.map { point in
             AIUsageWidgetDailyPoint(
-                dayKey: point.dayKey, tokens: point.tokens, requests: point.requests,
+                dayKey: point.dayKey, absoluteHourKey: point.absoluteHourKey,
+                tokens: point.tokens, requests: point.requests,
                 costs: point.costs, selectedCost: nil
             )
         }
@@ -282,6 +348,7 @@ enum AIUsageCostSeries {
 
             return AIUsageWidgetDailyPoint(
                 dayKey: point.dayKey,
+                absoluteHourKey: point.absoluteHourKey,
                 tokens: point.tokens,
                 requests: point.requests,
                 costs: point.costs,
@@ -591,6 +658,148 @@ struct AIUsageWidgetPayload: Codable, Sendable {
     )
 }
 
+enum AIUsageChartMetric: String, CaseIterable, Identifiable, Sendable {
+    case tokens
+    case cost
+    case requests
+
+    var id: String { rawValue }
+
+    var shortLabel: String {
+        switch self {
+        case .tokens: return "Tokens"
+        case .cost: return "Spend"
+        case .requests: return "Reqs"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .tokens: return "cpu"
+        case .cost: return "creditcard"
+        case .requests: return "bolt.fill"
+        }
+    }
+
+    func value(for point: AIUsageWidgetDailyPoint) -> Double {
+        switch self {
+        case .tokens: return Double(max(0, point.tokens))
+        case .cost: return max(0, point.cost)
+        case .requests: return Double(max(0, point.requests))
+        }
+    }
+
+    func total(for points: [AIUsageWidgetDailyPoint]) -> Double {
+        points.reduce(0) { $0 + value(for: $1) }
+    }
+}
+
+/// The window the trend card plots. 1D needs hour buckets, which only usage logs can fill.
+enum AIUsageChartRange: String, CaseIterable, Identifiable, Sendable {
+    case day
+    case week
+    case month
+
+    var id: String { rawValue }
+
+    var shortLabel: String {
+        switch self {
+        case .day: return "1D"
+        case .week: return "7D"
+        case .month: return "30D"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .day: return "24-Hour Trend"
+        case .week: return "7-Day Trend"
+        case .month: return "30-Day Trend"
+        }
+    }
+
+    var totalLabel: String {
+        switch self {
+        case .day: return "24h"
+        case .week: return "7d"
+        case .month: return "30d"
+        }
+    }
+
+    func points(for page: AIUsageWidgetProviderPage, device: AIUsageWidgetDeviceHistory? = nil) -> [AIUsageWidgetDailyPoint] {
+        let daily = device?.dailyHistory ?? page.dailyHistory
+        let hourly = device?.hourlyHistory ?? page.hourlyHistory
+        switch self {
+        case .day: return Array(hourly.suffix(24))
+        case .week: return Array(daily.suffix(7))
+        case .month: return Array(daily.suffix(30))
+        }
+    }
+}
+
+struct AIUsageWidgetDeviceHistory: Codable, Identifiable, Sendable, Equatable {
+    let deviceID: String
+    let displayName: String
+    let platform: String
+    let isLocal: Bool
+    let updatedAt: Date
+    let dailyHistory: [AIUsageWidgetDailyPoint]
+    let hourlyHistory: [AIUsageWidgetDailyPoint]
+
+    var id: String { deviceID }
+}
+
+enum AIUsageWidgetDeviceSelection {
+    /// A nil ID represents All devices, including when the saved device no longer exists.
+    static func selectedDevice(
+        _ savedID: String?,
+        in histories: [AIUsageWidgetDeviceHistory]
+    ) -> AIUsageWidgetDeviceHistory? {
+        histories.first { $0.deviceID == savedID }
+    }
+
+    static func nextDeviceID(
+        after savedID: String?,
+        in histories: [AIUsageWidgetDeviceHistory]
+    ) -> String? {
+        guard let index = histories.firstIndex(where: { $0.deviceID == savedID }) else {
+            return histories.first?.deviceID
+        }
+        return histories.dropFirst(index + 1).first?.deviceID
+    }
+
+    static func opaqueDeviceID(_ deviceID: String, salt: String) -> String {
+        let key = SymmetricKey(data: Data(salt.utf8))
+        let digest = HMAC<SHA256>.authenticationCode(for: Data(deviceID.utf8), using: key)
+        return "device-" + digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func labeledHistories(
+        _ histories: [AIUsageWidgetDeviceHistory],
+        hideDeviceNames: Bool,
+        opaqueIDSalt: String? = nil
+    ) -> [AIUsageWidgetDeviceHistory] {
+        let ordered = histories.sorted { lhs, rhs in
+            if lhs.isLocal != rhs.isLocal { return lhs.isLocal }
+            let order = lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName)
+            if order != .orderedSame { return order == .orderedAscending }
+            return lhs.deviceID < rhs.deviceID
+        }
+        return ordered.enumerated().map { index, history in
+            AIUsageWidgetDeviceHistory(
+                deviceID: opaqueIDSalt.map { opaqueDeviceID(history.deviceID, salt: $0) } ?? history.deviceID,
+                displayName: hideDeviceNames
+                    ? (history.isLocal ? "This Mac" : "Device \(index + 1)") : history.displayName,
+                platform: history.platform,
+                isLocal: history.isLocal,
+                updatedAt: history.updatedAt,
+                dailyHistory: history.dailyHistory,
+                hourlyHistory: history.hourlyHistory
+            )
+        }
+    }
+}
+
 struct AIUsageWidgetProviderPage: Codable, Identifiable, Sendable, Equatable {
     let id: String
     let displayName: String
@@ -616,6 +825,7 @@ struct AIUsageWidgetProviderPage: Codable, Identifiable, Sendable, Equatable {
     /// refresh, so these buckets come from usage logs only.
     let hourlyHistory: [AIUsageWidgetDailyPoint]
     let costCurrencySymbol: String
+    let deviceHistories: [AIUsageWidgetDeviceHistory]?
 
     init(
         id: String,
@@ -639,7 +849,8 @@ struct AIUsageWidgetProviderPage: Codable, Identifiable, Sendable, Equatable {
         balance: AIUsageWidgetBalance?,
         dailyHistory: [AIUsageWidgetDailyPoint] = [],
         hourlyHistory: [AIUsageWidgetDailyPoint] = [],
-        costCurrencySymbol: String = "$"
+        costCurrencySymbol: String = "$",
+        deviceHistories: [AIUsageWidgetDeviceHistory]? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -663,6 +874,7 @@ struct AIUsageWidgetProviderPage: Codable, Identifiable, Sendable, Equatable {
         self.dailyHistory = dailyHistory
         self.hourlyHistory = hourlyHistory
         self.costCurrencySymbol = costCurrencySymbol
+        self.deviceHistories = deviceHistories
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -670,7 +882,7 @@ struct AIUsageWidgetProviderPage: Codable, Identifiable, Sendable, Equatable {
         case accentRed, accentGreen, accentBlue
         case innerRed, innerGreen, innerBlue
         case planName, accountLabel, sourceLabel, statusNote, errorMessage, updatedAt
-        case ringGroups, balance, dailyHistory, hourlyHistory, costCurrencySymbol
+        case ringGroups, balance, dailyHistory, hourlyHistory, costCurrencySymbol, deviceHistories
     }
 
     init(from decoder: Decoder) throws {
@@ -697,6 +909,7 @@ struct AIUsageWidgetProviderPage: Codable, Identifiable, Sendable, Equatable {
         dailyHistory = try c.decodeIfPresent([AIUsageWidgetDailyPoint].self, forKey: .dailyHistory) ?? []
         hourlyHistory = try c.decodeIfPresent([AIUsageWidgetDailyPoint].self, forKey: .hourlyHistory) ?? []
         costCurrencySymbol = try c.decodeIfPresent(String.self, forKey: .costCurrencySymbol) ?? "$"
+        deviceHistories = try c.decodeIfPresent([AIUsageWidgetDeviceHistory].self, forKey: .deviceHistories)
     }
 
     var allWindows: [AIUsageWidgetWindow] {

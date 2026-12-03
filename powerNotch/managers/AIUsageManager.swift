@@ -7,6 +7,9 @@
 //
 
 import Combine
+import CoreGraphics
+import CryptoKit
+import IOKit
 import Darwin
 import Defaults
 import Foundation
@@ -22,6 +25,9 @@ final class AIUsageManager: ObservableObject {
     @Published private(set) var refreshingProviders: Set<AIProviderID> = []
     @Published private(set) var lastGlobalRefresh: Date?
     @Published var providerConfigs: [AIProviderID: AIProviderConfig] = [:]
+    @Published private(set) var syncedDevices: [AIUsageSyncedDeviceSummary] = []
+    @Published private(set) var ignoredSyncFileCount = 0
+    @Published private(set) var lastSyncError: String?
 
     // GitHub Copilot Device Flow state
     @Published var copilotDeviceUserCode: String?
@@ -30,12 +36,15 @@ final class AIUsageManager: ObservableObject {
     private var copilotDeviceFlowTask: Task<Void, Never>?
 
     private let refreshCoordinator = AIUsageRefreshCoordinator<AIProviderID, AIProviderSnapshot>()
-    private var historyRequestID = UUID()
+    private var historySchedule = AIUsageHistoryScanSchedule()
+    private var historyDebounceTask: Task<Void, Never>?
     private var refreshTimerTask: Task<Void, Never>?
+    private var exportRefreshTask: Task<Void, Never>?
     private var historyCollectionTask: Task<Void, Never>?
     private var cachedDailyHistories: [AIProviderID: [AIUsageWidgetDailyPoint]] = [:]
+    private var cachedDeviceHistories: [AIProviderID: [AIUsageWidgetDeviceHistory]] = [:]
     private var cachedHourlyHistories: [AIProviderID: [AIUsageWidgetDailyPoint]] = [:]
-    private var lastHistoryCollectionAt: Date?
+    private var exportConfigurationError: String?
     /// USD-pivot rates for the 30-day chart, refreshed at most once a week and cached so a
     /// mixed-currency history still charts offline.
     private var currencyRates: AIUsageCurrencyRates = .fallback
@@ -65,11 +74,19 @@ final class AIUsageManager: ObservableObject {
         loadProviderConfigs()
         loadCachedSnapshots()
         loadCurrencyRates()
+        if UserDefaults.standard.object(forKey: "aiUsageSyncDeviceID") != nil {
+            UserDefaults.standard.removeObject(forKey: "aiUsageSyncDeviceID")
+        }
+        configureRemoteExport()
+        let remote = AIUsageRemoteCoordinator.shared
+        remote.localDeviceID = { [weak self] in self?.resolvedLocalSyncDeviceID() }
+        remote.onCacheChange = { [weak self] in self?.refresh30DayHistoriesAndSync() }
+        remote.start()
         observeSettingsChanges()
         observeWidgetRefreshRequests()
         schedulePeriodicRefresh()
         syncWidgetSnapshot()
-        refresh30DayHistoriesAndSync(force: true)
+        refresh30DayHistoriesAndSync()
         refreshCurrencyRatesIfNeeded()
 
         Task {
@@ -256,7 +273,7 @@ final class AIUsageManager: ObservableObject {
                 guard let self else { return }
                 self.currencyRates = fetched
                 self.saveCurrencyRates()
-                self.refresh30DayHistoriesAndSync(force: true)
+                self.refresh30DayHistoriesAndSync()
             }
         }
     }
@@ -278,7 +295,7 @@ final class AIUsageManager: ObservableObject {
             Defaults[.aiUsageCachedSnapshotsData] = data
         }
         syncWidgetSnapshot()
-        refresh30DayHistoriesAndSync(force: true)
+        refresh30DayHistoriesAndSync()
     }
 
     func syncWidgetSnapshot() {
@@ -287,49 +304,134 @@ final class AIUsageManager: ObservableObject {
             snapshots: snapshots,
             dailyHistories: cachedDailyHistories,
             hourlyHistories: cachedHourlyHistories,
+            deviceHistories: cachedDeviceHistories,
             showRemainingPercent: Defaults[.aiUsageShowRemainingPercent],
             hideAccountEmails: Defaults[.aiUsageHideAccountEmails]
         )
     }
 
-    func refresh30DayHistoriesAndSync(force: Bool = false) {
-        let activeProviders = enabledProviders
-        guard !activeProviders.isEmpty else { return }
+    var localSyncDeviceName: String {
+        let localized = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !localized.isEmpty {
+            return localized
+        }
+        return ProcessInfo.processInfo.hostName
+    }
 
-        if !force,
-           let lastRun = lastHistoryCollectionAt,
-           Date().timeIntervalSince(lastRun) < 15,
-           activeProviders.allSatisfy({ cachedDailyHistories[$0] != nil })
-        {
+    func resolvedLocalSyncDeviceID() -> String? {
+        AIUsageMultiDeviceSync.resolvedDeviceID(
+            override: Defaults[.aiUsageSyncDeviceIDOverride],
+            hardwareDeviceID: Self.hardwareSyncDeviceID
+        )
+    }
+
+    /// Hash-only identity survives hostname changes and copied Defaults on another Mac.
+    private static let hardwareSyncDeviceID: String? = {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+        defer { if service != 0 { IOObjectRelease(service) } }
+        let uuid = service != 0
+            ? IORegistryEntryCreateCFProperty(service, "IOPlatformUUID" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String
+            : nil
+        guard let identity = uuid?.trimmingCharacters(in: .whitespacesAndNewlines), !identity.isEmpty else { return nil }
+        let digest = SHA256.hash(data: Data(identity.lowercased().utf8))
+        return "mac-" + digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }()
+
+    private func configureRemoteExport() {
+        let enabled = Defaults[.aiUsageAllowRemotePull]
+        scheduleExportRefresh(enabled: enabled)
+        do {
+            try AIUsageRemoteSnapshotStore.configureExport(enabled: enabled)
+            exportConfigurationError = nil
+        } catch {
+            exportConfigurationError = "Couldn’t remove this Mac’s usage export: \(error.localizedDescription)"
+            lastSyncError = exportConfigurationError
+        }
+    }
+
+    private func scheduleExportRefresh(enabled: Bool) {
+        exportRefreshTask?.cancel()
+        exportRefreshTask = nil
+        guard let interval = AIUsageMultiDeviceSync.exportRefreshInterval(allowPull: enabled) else { return }
+        exportRefreshTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(interval)) } catch { return }
+                guard !Task.isCancelled, let self, Defaults[.aiUsageAllowRemotePull] else { return }
+                self.refresh30DayHistoriesAndSync()
+            }
+        }
+    }
+
+    func refresh30DayHistoriesAndSync() {
+        historySchedule.request(at: ProcessInfo.processInfo.systemUptime)
+        // Do not free the slot on cancellation. The worker may still be in a synchronous read.
+        historyCollectionTask?.cancel()
+        armHistoryDebounce()
+    }
+
+    private func armHistoryDebounce() {
+        historyDebounceTask?.cancel()
+        historyDebounceTask = nil
+        guard let deadline = historySchedule.nextDeadline else { return }
+        let delay = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+        historyDebounceTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.startScheduledHistoryCollection()
+        }
+    }
+
+    private func startScheduledHistoryCollection() {
+        historyDebounceTask = nil
+        guard let generation = historySchedule.startIfDue(at: ProcessInfo.processInfo.systemUptime) else {
+            armHistoryDebounce()
+            return
+        }
+        let activeProviders = enabledProviders
+        let exportLocal = Defaults[.aiUsageAllowRemotePull]
+        let remote = AIUsageRemoteCoordinator.shared
+        guard !activeProviders.isEmpty || exportLocal || remote.machines.contains(where: \.isEnabled) else {
+            _ = historySchedule.finish(generation: generation)
+            syncedDevices = []
+            ignoredSyncFileCount = 0
+            lastSyncError = exportConfigurationError
             return
         }
 
         let snapshotsCopy = snapshots
         let homePath = Self.realUserHomePath
         let ratesCopy = currencyRates
+        let localDeviceID = resolvedLocalSyncDeviceID()
+        let localDeviceName = localSyncDeviceName
+        let remoteMachines = remote.machines.filter {
+            $0.isEnabled && (localDeviceID == nil || remote.statuses[$0.id]?.reportedDeviceID != localDeviceID)
+        }
+        let syncConfigurationError = exportConfigurationError
 
-        historyCollectionTask?.cancel()
-        let requestID = UUID()
-        historyRequestID = requestID
         historyCollectionTask = Task.detached(priority: .utility) { [weak self] in
-            let histories = AIUsageHistoryCollector.collect30DayHistories(
+            let bundle = AIUsageHistoryCollector.collectHistoriesBundle(
                 for: activeProviders,
                 snapshots: snapshotsCopy,
                 realUserHomePath: homePath,
-                rates: ratesCopy
+                rates: ratesCopy,
+                localDeviceID: localDeviceID,
+                localDeviceName: localDeviceName,
+                remoteMachines: remoteMachines,
+                exportLocal: exportLocal
             )
-            let hourlyHistories = AIUsageHistoryCollector.collect24HourHistories(
-                for: activeProviders,
-                snapshots: snapshotsCopy,
-                realUserHomePath: homePath,
-                rates: ratesCopy
-            )
-            guard !Task.isCancelled else { return }
+            let cancelled = Task.isCancelled
             await MainActor.run { [weak self] in
-                guard let self, self.historyRequestID == requestID else { return }
-                self.cachedDailyHistories = histories
-                self.cachedHourlyHistories = hourlyHistories
-                self.lastHistoryCollectionAt = Date()
+                guard let self else { return }
+                let isCurrent = self.historySchedule.finish(generation: generation)
+                self.historyCollectionTask = nil
+                defer { self.armHistoryDebounce() }
+                guard isCurrent, !cancelled else { return }
+                self.cachedDailyHistories = bundle.daily
+                self.cachedHourlyHistories = bundle.hourly
+                self.cachedDeviceHistories = bundle.deviceHistories
+                self.syncedDevices = bundle.syncedDevices
+                self.lastSyncError = bundle.syncError ?? syncConfigurationError
+                self.ignoredSyncFileCount = bundle.ignoredSyncFileCount
                 self.syncWidgetSnapshot()
             }
         }
@@ -376,8 +478,21 @@ final class AIUsageManager: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.syncWidgetSnapshot()
-                self?.refresh30DayHistoriesAndSync(force: false)
+                self?.refresh30DayHistoriesAndSync()
             }
+            .store(in: &cancellables)
+
+        Defaults.publisher(.aiUsageAllowRemotePull, options: [])
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.configureRemoteExport()
+                self?.refresh30DayHistoriesAndSync()
+            }
+            .store(in: &cancellables)
+
+        Defaults.publisher(.aiUsageSyncDeviceIDOverride, options: [])
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refresh30DayHistoriesAndSync() }
             .store(in: &cancellables)
     }
 
@@ -421,7 +536,10 @@ final class AIUsageManager: ObservableObject {
         case .codex:
             return Self.resolveCodexAccessToken() != nil
         case .claude:
-            return Self.resolveClaudeCredential(allowKeychain: false) != nil
+            return Self.claudeAccountProfile() != nil
+                || Self.claudeCLIBinary() != nil
+                || Self.resolveClaudeCredential(allowKeychain: false) != nil
+                || AIUsageKeychainStore.externalGenericPasswordExists(service: "Claude Code-credentials")
         case .antigravity:
             return Self.hasLocalAntigravityInstallation()
         case .copilot:
@@ -464,13 +582,20 @@ final class AIUsageManager: ObservableObject {
             await Self.fetchProviderSnapshot(
                 provider: provider,
                 config: cfg,
-                allowExternalKeychain: allowKeychain
+                allowExternalKeychain: allowKeychain,
+                userInitiated: userInitiated
             )
         }) else { return }
+        let shouldRecordLedger = provider != .claude || ClaudeCachedUsagePolicy.shouldRecordLedgerObservation(
+            sourceLabel: snapshot.sourceLabel,
+            isStaleFallback: snapshot.sourceLabel == "claude-cache" && snapshot.statusNote != nil,
+            updatedAt: snapshot.updatedAt,
+            previousUpdatedAt: snapshots[provider]?.updatedAt
+        )
         applySnapshot(snapshot, for: provider)
         // Only fresh, accepted responses may advance the balance baseline. Cached snapshots
         // and history-only refreshes must not replay older balances into the ledger.
-        if snapshot.errorMessage == nil {
+        if snapshot.errorMessage == nil, shouldRecordLedger {
             AIUsageHistoryCollector.recordLedgerObservation(snapshots: [provider: snapshot])
         }
         lastGlobalRefresh = Date()
@@ -596,13 +721,14 @@ extension AIUsageManager {
     nonisolated static func fetchProviderSnapshot(
         provider: AIProviderID,
         config: AIProviderConfig,
-        allowExternalKeychain: Bool
+        allowExternalKeychain: Bool,
+        userInitiated: Bool
     ) async -> AIProviderSnapshot {
         switch provider {
         case .codex:
             return await fetchCodexUsage(config: config)
         case .claude:
-            return await fetchClaudeUsage(config: config, allowExternalKeychain: allowExternalKeychain)
+            return await fetchClaudeUsage(allowExternalKeychain: allowExternalKeychain, userInitiated: userInitiated)
         case .antigravity:
             return await fetchAntigravityUsage(config: config)
         case .copilot:
@@ -943,158 +1069,240 @@ extension AIUsageManager {
 
     // MARK: 2. Anthropic Claude (Claude Code OAuth + Admin API)
 
-    nonisolated static func resolveClaudeCredential(allowKeychain: Bool) -> (token: String, source: String, plan: String?)? {
+    nonisolated private static let credentialCaches: [AIProviderID: AIUsageCredentialCache] = [
+        .claude: AIUsageCredentialCache()
+    ]
+
+    nonisolated private static func configuredClaudeCredential() -> AIUsageCredential? {
         if let manual = AIUsageKeychainStore.readSecret(for: .claude) {
             let source = manual.hasPrefix("sk-ant-admin") ? "admin-api" : "oauth"
-            return (manual, source, nil)
+            return AIUsageCredential(token: manual, source: source, plan: nil, expiresAt: nil)
         }
         if let envAdmin = ProcessInfo.processInfo.environment["ANTHROPIC_ADMIN_KEY"], !envAdmin.isEmpty {
-            return (envAdmin, "admin-api", "Admin")
+            return AIUsageCredential(token: envAdmin, source: "admin-api", plan: "Admin", expiresAt: nil)
         }
 
+        return nil
+    }
+
+    nonisolated static func resolveClaudeCredential(allowKeychain: Bool) -> AIUsageCredential? {
+        if let credential = configuredClaudeCredential() { return credential }
+
         let home = Self.realUserHomePath
-        let credPaths = [
+        var credPaths = [
             "\(home)/.claude/.credentials.json",
             "\(home)/.config/claude/.credentials.json",
             "\(home)/.local/share/opencode/auth.json"
         ]
+        if let directory = claudeConfigDirectory() {
+            credPaths.insert(directory.appendingPathComponent(".credentials.json").path, at: 0)
+        }
 
         for path in credPaths {
             guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             else { continue }
 
-            if let oauth = json["claudeAiOauth"] as? [String: Any],
-               let accessToken = oauth["accessToken"] as? String,
-               !accessToken.isEmpty
-            {
-                let tier = (oauth["subscriptionType"] as? String) ?? (oauth["rateLimitTier"] as? String)
-                return (accessToken, "claude-oauth", tier?.capitalized)
+            if let credential = AIUsageCredential.parseClaudeCodeOAuth(data) {
+                credentialCaches[.claude]?.store(credential)
+                return credential
             }
             if let anthropic = json["anthropic"] as? [String: Any],
                let accessToken = (anthropic["access"] as? String) ?? (anthropic["access_token"] as? String),
                !accessToken.isEmpty
             {
-                return (accessToken, "opencode-oauth", nil)
+                return AIUsageCredential(token: accessToken, source: "opencode-oauth", plan: nil, expiresAt: nil)
             }
         }
 
         if let dbKey = resolveOpenCodeDBCredential(integrationIDs: ["anthropic", "claude"]) {
-            return (dbKey, "opencode-db", nil)
+            return AIUsageCredential(token: dbKey, source: "opencode-db", plan: nil, expiresAt: nil)
         }
 
+        if !allowKeychain, let cached = credentialCaches[.claude]?.credential() { return cached }
+        // External data reads require an opted-in, user-initiated Refresh. Background uses cache only.
         if allowKeychain,
-           let kcData = AIUsageKeychainStore.readExternalGenericPassword(service: "Claude Code-credentials"),
-           let json = try? JSONSerialization.jsonObject(with: kcData) as? [String: Any],
-           let oauth = json["claudeAiOauth"] as? [String: Any],
-           let accessToken = oauth["accessToken"] as? String,
-           !accessToken.isEmpty
-        {
-            let tier = (oauth["subscriptionType"] as? String) ?? (oauth["rateLimitTier"] as? String)
-            return (accessToken, "keychain-oauth", tier?.capitalized)
+           let data = AIUsageKeychainStore.readExternalGenericPassword(service: "Claude Code-credentials"),
+           let credential = AIUsageCredential.parseClaudeCodeOAuth(data, source: "keychain-oauth") {
+            credentialCaches[.claude]?.store(credential)
+            return credential
         }
 
         return nil
     }
 
+    nonisolated private static let claudeQuotaRuntime = ClaudeQuotaRuntime()
+
+    nonisolated private static func claudeConfigDirectory() -> URL? {
+        guard let path = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"], !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    nonisolated private static func readClaudeConfig() -> [String: Any]? {
+        let directory = claudeConfigDirectory() ?? URL(fileURLWithPath: realUserHomePath, isDirectory: true)
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent(".claude.json")) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
+    nonisolated private static func claudeAccountProfile() -> ClaudeAccountProfile? {
+        readClaudeConfig().flatMap(ClaudeAccountProfile.parse)
+    }
+
+    nonisolated private static func claudeCLIBinary() -> URL? {
+        let environment = ProcessInfo.processInfo.environment
+        let candidates = ClaudeCLIControlProtocol.binaryCandidates(
+            home: realUserHomePath, overridePath: environment["CLAUDE_CLI_PATH"], path: environment["PATH"]
+        )
+        let fm = FileManager.default
+        for path in candidates {
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue,
+               fm.isExecutableFile(atPath: path) {
+                return URL(fileURLWithPath: path)
+            }
+        }
+        return nil
+    }
+
     nonisolated private static func fetchClaudeUsage(
-        config: AIProviderConfig,
-        allowExternalKeychain: Bool
+        allowExternalKeychain: Bool, userInitiated: Bool
     ) async -> AIProviderSnapshot {
-        guard let cred = resolveClaudeCredential(allowKeychain: allowExternalKeychain) else {
-            return AIProviderSnapshot(
-                provider: .claude,
-                sourceLabel: "oauth",
-                accountLabel: nil,
-                planName: nil,
-                windows: [],
-                balance: nil,
-                statusNote: nil,
-                errorMessage: "No Claude credentials (~/.claude/.credentials.json or token)",
-                updatedAt: Date()
+        if let credential = configuredClaudeCredential() {
+            return await fetchClaudeHTTP(credential: credential, profile: nil)
+        }
+
+        let now = Date()
+        let json = readClaudeConfig() ?? [:]
+        let profile = ClaudeAccountProfile.parse(json)
+        let cache = ClaudeCachedUsagePolicy.parse(json)
+        if !userInitiated, let cache, ClaudeCachedUsagePolicy.isFresh(cache, now: now) {
+            return claudeSnapshot(cache.usage, source: "claude-cache", profile: profile, updatedAt: cache.fetchedAt)
+        }
+
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        if session?["CGSSessionScreenIsLocked"] as? Bool == true
+            || session?[kCGSessionOnConsoleKey as String] as? Bool == false {
+            if let cache, cache.fetchedAt <= now.addingTimeInterval(60) {
+                var snapshot = claudeSnapshot(
+                    cache.usage, source: "claude-cache", profile: profile, updatedAt: cache.fetchedAt
+                )
+                snapshot.statusNote = "Showing cached Claude quota while the session is locked."
+                return snapshot
+            }
+            return errorSnapshot(.claude, source: "claude-cache", message: "Claude quota refresh deferred until the session is unlocked.")
+        }
+
+        if let binary = claudeCLIBinary() {
+            let outcome = await claudeQuotaRuntime.probe(
+                binary: binary, environment: ClaudeCLIEnvironment.make(home: realUserHomePath)
             )
+            switch outcome {
+            case .success(let usage):
+                return claudeSnapshot(usage, source: "claude-cli", profile: profile)
+            case .rateLimited:
+                return claudeRateLimitedSnapshot(source: "claude-cli")
+            case .unavailable, .unsupported, .failed:
+                break
+            }
         }
+        guard !Task.isCancelled else {
+            return errorSnapshot(.claude, source: "claude-cli", message: "Claude quota refresh cancelled.")
+        }
+        guard let credential = resolveClaudeCredential(allowKeychain: allowExternalKeychain) else {
+            return errorSnapshot(.claude, source: "oauth", message: claudeCredentialError())
+        }
+        return await fetchClaudeHTTP(credential: credential, profile: profile)
+    }
 
-        // OAuth Subscription Quota Endpoint used by Claude Code, OpenCode (#9545), and CodexBar
+    nonisolated private static func claudeCredentialError() -> String {
+        if credentialCaches[.claude]?.hasExpiredCredential() == true {
+            return "Claude Code login expired. Run `claude` to refresh it, then press Refresh."
+        }
+        if AIUsageKeychainStore.externalGenericPasswordExists(service: "Claude Code-credentials") {
+            if Defaults[.aiUsageAllowExternalKeychain] {
+                return "Press Refresh to read the Claude Code login from the macOS Keychain."
+            }
+            return "Enable external CLI Keychain reads and press Refresh to authorize the Claude Code login."
+        }
+        return "Claude Code quota is unavailable. Sign in with `claude` or configure an OAuth token."
+    }
+
+    nonisolated private static func fetchClaudeHTTP(
+        credential: AIUsageCredential, profile: ClaudeAccountProfile?
+    ) async -> AIProviderSnapshot {
+        let source = credential.source
+        if !(await claudeQuotaRuntime.canRequestHTTP(now: Date())) {
+            return claudeRateLimitedSnapshot(source: source)
+        }
+        guard !credential.isExpired else {
+            credentialCaches[.claude]?.invalidate(preservingExpiry: true)
+            return errorSnapshot(.claude, source: source, message: "Claude Code login expired. Run `claude` to refresh it, then press Refresh.")
+        }
         guard let url = URL(string: "https://api.anthropic.com/api/oauth/usage") else {
-            return errorSnapshot(.claude, source: cred.source, message: "Invalid Claude endpoint")
+            return errorSnapshot(.claude, source: source, message: "Invalid Claude endpoint")
         }
 
-        var req = URLRequest(url: url, timeoutInterval: 12)
-        req.setValue("Bearer \(cred.token)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
+        var request = URLRequest(url: url, timeoutInterval: 12)
+        request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
 
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            guard let http = resp as? HTTPURLResponse else {
-                return errorSnapshot(.claude, source: cred.source, message: "No HTTP response")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                return errorSnapshot(.claude, source: source, message: "No HTTP response")
+            }
+            if http.statusCode == 429 {
+                await claudeQuotaRuntime.recordRateLimit(header: http.value(forHTTPHeaderField: "Retry-After"), now: Date())
+                return claudeRateLimitedSnapshot(source: source)
             }
             guard (200..<300).contains(http.statusCode) else {
-                return errorSnapshot(.claude, source: cred.source, message: "HTTP \(http.statusCode) (refresh Claude Code session)")
+                if http.statusCode == 401 || http.statusCode == 403 {
+                    credentialCaches[.claude]?.invalidate()
+                }
+                return errorSnapshot(.claude, source: source, message: "HTTP \(http.statusCode) (refresh Claude Code session)")
             }
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return errorSnapshot(.claude, source: cred.source, message: "Invalid JSON response")
+                return errorSnapshot(.claude, source: source, message: "Invalid Claude quota response.")
             }
-
-            let windowSpecs: [(key: String, label: String)] = [
-                ("five_hour", "5-Hour Session"),
-                ("seven_day", "Weekly All Models"),
-                ("seven_day_sonnet", "Weekly Sonnet"),
-                ("seven_day_opus", "Weekly Opus"),
-                ("seven_day_oauth_apps", "Weekly OAuth Apps")
-            ]
-
-            var windows: [AIUsageRateWindow] = []
-            for spec in windowSpecs {
-                guard let bucket = json[spec.key] as? [String: Any],
-                      let utilization = Self.doubleValue(bucket["utilization"])
-                else { continue }
-
-                // Anthropic returns utilization either as 0..100 or 0..1 depending on endpoint version
-                let percent = utilization <= 1.0 && utilization > 0 ? utilization * 100.0 : utilization
-                let resetAt = Self.parseISO8601Date(bucket["resets_at"] as? String)
-                windows.append(
-                    AIUsageRateWindow(
-                        id: "claude_\(spec.key)",
-                        label: spec.label,
-                        usedPercent: percent,
-                        detailText: nil,
-                        resetAt: resetAt
-                    )
-                )
-            }
-
-            var extraBalance: AIUsageBalance?
-            if let extraUsage = json["extra_usage"] as? [String: Any],
-               (extraUsage["is_enabled"] as? Bool) == true
-            {
-                let usedCredits = Self.doubleValue(extraUsage["used_credits"])
-                let monthlyLimit = Self.doubleValue(extraUsage["monthly_limit"])
-                let currency = (extraUsage["currency"] as? String) ?? "USD"
-                extraBalance = AIUsageBalance(
-                    currency: currency,
-                    remaining: (monthlyLimit != nil && usedCredits != nil) ? max(0, monthlyLimit! - usedCredits!) : nil,
-                    usedThisPeriod: usedCredits,
-                    limit: monthlyLimit,
-                    periodLabel: "Extra Usage"
-                )
-            }
-
-            return AIProviderSnapshot(
-                provider: .claude,
-                sourceLabel: cred.source,
-                accountLabel: nil,
-                planName: cred.plan ?? "Claude Pro/Max",
-                windows: windows,
-                balance: extraBalance,
-                statusNote: nil,
-                errorMessage: windows.isEmpty ? "Connected (no active rate windows)" : nil,
-                updatedAt: Date()
+            await claudeQuotaRuntime.recordHTTPSuccess()
+            return claudeSnapshot(
+                ClaudeUsagePayloadParser.parse(json), source: source, profile: profile, subscriptionType: credential.plan
             )
         } catch {
-            return errorSnapshot(.claude, source: cred.source, message: error.localizedDescription)
+            return errorSnapshot(.claude, source: source, message: "Could not load Claude quota over HTTPS.")
         }
+    }
+
+    nonisolated private static func claudeRateLimitedSnapshot(source: String) -> AIProviderSnapshot {
+        errorSnapshot(.claude, source: source, message: "Claude quota is rate limited. The app will retry after the cooldown.")
+    }
+
+    nonisolated private static func claudeSnapshot(
+        _ usage: ClaudeParsedUsage, source: String, profile: ClaudeAccountProfile?,
+        subscriptionType: String? = nil, updatedAt: Date = Date()
+    ) -> AIProviderSnapshot {
+        let plan = subscriptionType ?? usage.subscriptionType
+        return AIProviderSnapshot(
+            provider: .claude,
+            sourceLabel: source,
+            accountLabel: profile?.accountLabel,
+            planName: profile?.planLabel(subscriptionType: plan)
+                ?? ClaudeAccountProfile.planLabel(subscriptionType: plan)
+                ?? plan ?? "Claude Pro/Max",
+            windows: usage.windows.map {
+                AIUsageRateWindow(id: $0.id, label: $0.label, usedPercent: $0.usedPercent, detailText: nil, resetAt: $0.resetAt)
+            },
+            balance: usage.balance.map {
+                AIUsageBalance(
+                    currency: $0.currency, remaining: $0.remaining, usedThisPeriod: $0.usedThisPeriod,
+                    limit: $0.limit, periodLabel: "Extra Usage"
+                )
+            },
+            statusNote: nil,
+            errorMessage: usage.hasUsage ? nil : "Connected (no active rate windows)",
+            updatedAt: updatedAt
+        )
     }
 
     // MARK: 3. Antigravity (paseo-usage-monitor: agy CLI Probe + Cloud Code API + Local Protobuf DBs)
@@ -2992,5 +3200,69 @@ extension AIUsageManager {
               let cStr = sqlite3_column_text(stmt, 0)
         else { return nil }
         return String(cString: cStr)
+    }
+}
+
+private actor ClaudeQuotaRuntime {
+    private struct BinaryFingerprint: Equatable {
+        let path: String
+        let modificationDate: Date
+        let size: Int
+    }
+
+    private var unsupportedBinary: BinaryFingerprint?
+    private var cooldown = ClaudeRateLimitCooldown()
+
+    func probe(binary: URL, environment: [String: String]) async -> ClaudeCLIControlProtocol.Outcome {
+        guard cooldown.canRequest(now: Date()) else { return .rateLimited }
+        let resolved = binary.resolvingSymlinksInPath()
+        let values = try? resolved.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let fingerprint = values.flatMap { values -> BinaryFingerprint? in
+            guard let date = values.contentModificationDate, let size = values.fileSize else { return nil }
+            return BinaryFingerprint(path: resolved.path, modificationDate: date, size: size)
+        }
+        if let fingerprint, fingerprint == unsupportedBinary { return .unsupported }
+
+        let outcome = await ClaudeCLIUsageRunner.run(
+            executablePath: binary.path, environment: environment, currentDirectoryURL: FileManager.default.temporaryDirectory
+        )
+        switch outcome {
+        case .rateLimited: cooldown.recordRateLimit(now: Date())
+        case .success: cooldown.recordSuccess()
+        case .unsupported: unsupportedBinary = fingerprint
+        case .unavailable, .failed: break
+        }
+        return outcome
+    }
+
+    func canRequestHTTP(now: Date) -> Bool { cooldown.canRequest(now: now) }
+
+    func recordRateLimit(header: String?, now: Date) {
+        cooldown.recordRateLimit(retryAfterHeader: header, now: now)
+    }
+
+    func recordHTTPSuccess() { cooldown.recordSuccess() }
+}
+
+private enum ClaudeCLIEnvironment {
+    static func make(home: String) -> [String: String] {
+        let parent = ProcessInfo.processInfo.environment
+        let names = [
+            "HOME", "USER", "LOGNAME", "TMPDIR", "CLAUDE_CONFIG_DIR",
+            "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+            "http_proxy", "https_proxy", "all_proxy", "no_proxy"
+        ]
+        var environment = parent.filter { names.contains($0.key) }
+        if environment["HOME"] == nil { environment["HOME"] = home }
+        if let config = environment["CLAUDE_CONFIG_DIR"], !config.isEmpty {
+            environment["CLAUDE_CONFIG_DIR"] = URL(fileURLWithPath: config, isDirectory: true).path
+        }
+        let inheritedPath = (parent["PATH"] ?? "").split(separator: ":").filter { $0.hasPrefix("/") }.map(String.init)
+        let paths = inheritedPath + ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+        var seen = Set<String>()
+        environment["PATH"] = paths.filter { seen.insert($0).inserted }.joined(separator: ":")
+        environment["NO_COLOR"] = "1"
+        environment["BROWSER"] = "/usr/bin/false"
+        return environment
     }
 }

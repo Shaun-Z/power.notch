@@ -8,6 +8,11 @@
 
 import Defaults
 import SwiftUI
+import os
+
+enum AIUsageFlightDiagnostics {
+    static let logger = Logger(subsystem: "com.powernotch.app", category: "ai-usage-flight")
+}
 
 struct NotchAIUsageView: View {
     @Environment(\.notchGlassInk) private var ink
@@ -205,7 +210,7 @@ struct NotchAIUsageView: View {
 
 private struct NotchAIProviderCompactCard: View {
     @Environment(\.notchGlassInk) private var ink
-    @Environment(\.isAIUsageFlightActive) private var isAIUsageFlightActive
+    @Environment(\.showNativeAIUsageRings) private var showNativeAIUsageRings
     let provider: AIProviderID
     let snapshot: AIProviderSnapshot?
     let isRefreshing: Bool
@@ -468,8 +473,8 @@ private struct NotchAIProviderCompactCard: View {
                     .anchorPreference(key: NotchAIUsageAnchorKey.self, value: .bounds) {
                         NotchAIUsageAnchorPayload(openRing: $0, openMetrics: metrics)
                     }
-                    .opacity(isAIUsageFlightActive ? 0 : 1)
-                    .animation(nil, value: isAIUsageFlightActive)
+                    .opacity(showNativeAIUsageRings ? 1 : 0)
+                    .animation(nil, value: showNativeAIUsageRings)
             }
     }
 
@@ -1024,7 +1029,7 @@ struct ClosedNotchAIUsageProviderIconView: View {
 /// when the AI Usage tab is enabled.
 struct ClosedNotchAIUsageRingView: View {
     @Environment(\.notchGlassInk) private var ink
-    @Environment(\.isAIUsageFlightActive) private var isAIUsageFlightActive
+    @Environment(\.showNativeAIUsageRings) private var showNativeAIUsageRings
     @ObservedObject private var usageManager = AIUsageManager.shared
     @Default(.aiUsagePinnedRingID) private var pinnedRingID
     @Default(.aiUsageShowRemainingPercent) private var showRemainingPercent
@@ -1113,15 +1118,15 @@ struct ClosedNotchAIUsageRingView: View {
                                 .anchorPreference(key: NotchAIUsageAnchorKey.self, value: .bounds) {
                                     NotchAIUsageAnchorPayload(closedRing: $0, closedMetrics: closedMetrics)
                                 }
-                                .opacity(isAIUsageFlightActive ? 0 : 1)
-                                .animation(nil, value: isAIUsageFlightActive)
+                                .opacity(showNativeAIUsageRings ? 1 : 0)
+                                .animation(nil, value: showNativeAIUsageRings)
 
                                 if showsProviderLogo {
                                     AIProviderIconView(provider: provider, size: dualCenterIconSize)
                                         .foregroundStyle(ink.accent(iconAccent))
                                         .shadow(color: ink.isClearGlass ? .clear : .black.opacity(0.45), radius: 1, x: 0, y: 0.5)
-                                        .opacity(isAIUsageFlightActive ? 0 : 1)
-                                        .animation(nil, value: isAIUsageFlightActive)
+                                        .opacity(showNativeAIUsageRings ? 1 : 0)
+                                        .animation(nil, value: showNativeAIUsageRings)
                                 }
                             }
                         } else {
@@ -1146,15 +1151,15 @@ struct ClosedNotchAIUsageRingView: View {
                                 .anchorPreference(key: NotchAIUsageAnchorKey.self, value: .bounds) {
                                     NotchAIUsageAnchorPayload(closedRing: $0, closedMetrics: closedMetrics)
                                 }
-                                .opacity(isAIUsageFlightActive ? 0 : 1)
-                                .animation(nil, value: isAIUsageFlightActive)
+                                .opacity(showNativeAIUsageRings ? 1 : 0)
+                                .animation(nil, value: showNativeAIUsageRings)
 
                                 if showsProviderLogo {
                                     AIProviderIconView(provider: provider, size: singleCenterIconSize)
                                         .foregroundStyle(ink.accent(iconAccent))
                                         .shadow(color: ink.isClearGlass ? .clear : .black.opacity(0.45), radius: 1, x: 0, y: 0.5)
-                                        .opacity(isAIUsageFlightActive ? 0 : 1)
-                                        .animation(nil, value: isAIUsageFlightActive)
+                                        .opacity(showNativeAIUsageRings ? 1 : 0)
+                                        .animation(nil, value: showNativeAIUsageRings)
                                 }
                             }
                         }
@@ -1283,14 +1288,23 @@ struct ClosedNotchAIUsageSummaryView: View {
 
 // MARK: - AI Usage Ring & Inner Icon Flight Transition (Closed Wing <-> Open AI Tab)
 
-private struct AIUsageFlightActiveKey: EnvironmentKey {
-    static let defaultValue: Bool = false
+private struct ShowNativeAIUsageRingsKey: EnvironmentKey {
+    static let defaultValue: Bool = true
 }
 
 extension EnvironmentValues {
-    var isAIUsageFlightActive: Bool {
-        get { self[AIUsageFlightActiveKey.self] }
-        set { self[AIUsageFlightActiveKey.self] = newValue }
+    var showNativeAIUsageRings: Bool {
+        get { self[ShowNativeAIUsageRingsKey.self] }
+        set { self[ShowNativeAIUsageRingsKey.self] = newValue }
+    }
+}
+
+struct NotchAIUsageFlightEligibility: Equatable {
+    var opening = false
+    var closing = false
+
+    func canRender(isOpen: Bool) -> Bool {
+        isOpen ? opening : closing
     }
 }
 
@@ -1335,18 +1349,27 @@ struct NotchAIUsageFlightOverlay: View {
 
     let anchors: NotchAIUsageAnchorPayload
     let proxy: GeometryProxy
+    let settledContentFrame: CGRect
     let isOpen: Bool
     let isAIUsageTab: Bool
     let isFlightActive: Bool
+    let visibility: AIUsageFlightTargetResolver.Visibility
     let gestureProgress: CGFloat
     @Binding var hasClosedAnchor: Bool
     @Binding var hasOpenAnchor: Bool
+    @Binding var eligibility: NotchAIUsageFlightEligibility
 
     @State private var settledClosedRingRect: CGRect = .zero
     @State private var settledClosedMetrics: AIUsageRingFlightMetrics?
     @State private var settledOpenRingRect: CGRect = .zero
     @State private var settledOpenMetrics: AIUsageRingFlightMetrics?
     @State private var settledOpenCacheKey: String = ""
+    @State private var correctedOpenRect: CGRect?
+    @State private var correctedOpenMetrics: AIUsageRingFlightMetrics?
+    @State private var correctionDirectionIsOpen = false
+    @State private var settledRingOffViewport = false
+    @State private var diagnosticOpenStartedAt: TimeInterval?
+    @State private var diagnosticSawOpenAnchor = false
 
     private var currentClosedRingRect: CGRect? {
         guard let anchor = anchors.closedRing else { return nil }
@@ -1381,35 +1404,59 @@ struct NotchAIUsageFlightOverlay: View {
             }
             return nil
         }()
-        let openCacheKey = "\(resolved?.pinnedKey ?? "")|\(usageManager.enabledProviders.count)|\(Int(proxy.size.width.rounded()))x\(Int(proxy.size.height.rounded()))"
+        // The card size is discrete; the live geometry proxy changes every expansion frame.
+        let openCacheKey = "\(resolved?.pinnedKey ?? "")|\(usageManager.enabledProviders.count)|\(Int(settledContentFrame.width))x\(Int(settledContentFrame.height))"
         let hasMatchingCachedOpen = settledOpenCacheKey == openCacheKey
-            && settledOpenRingRect.width > 0
-            && settledOpenMetrics != nil
-
-        let closedRingRect: CGRect = (isFlightActive && settledClosedRingRect.width > 0)
-            ? settledClosedRingRect
-            : (currentClosedRingRect ?? settledClosedRingRect)
-        let closedMetrics = (isFlightActive ? settledClosedMetrics : nil) ?? anchors.closedMetrics ?? settledClosedMetrics
-
-        let openRingRect: CGRect = (isFlightActive && hasMatchingCachedOpen)
-            ? settledOpenRingRect
-            : (currentOpenRingRect ?? (hasMatchingCachedOpen ? settledOpenRingRect : .zero))
-        let openMetrics = (isFlightActive && hasMatchingCachedOpen ? settledOpenMetrics : nil)
-            ?? anchors.openMetrics
-            ?? (hasMatchingCachedOpen ? settledOpenMetrics : nil)
-
-        let targetIsOpen = isOpen && isAIUsageTab
-        let resolvedOpenRingRect = openRingRect.width > 0 ? openRingRect : closedRingRect
-        let targetRingRect = targetIsOpen ? resolvedOpenRingRect : closedRingRect
-        let targetMetrics = targetIsOpen ? (openMetrics ?? closedMetrics) : (closedMetrics ?? openMetrics)
-        let targetOpenProgress: CGFloat = (targetIsOpen && openRingRect.width > 0) ? 1.0 : 0.0
+            && settledOpenRingRect.width > 0 && settledOpenMetrics != nil
+        let estimate = estimatedEndpoint(pinnedRing: pinnedRing)
+        let closedRingRect = settledClosedRingRect.width > 0
+            ? settledClosedRingRect : (currentClosedRingRect ?? .zero)
+        let closedMetrics = settledClosedMetrics ?? anchors.closedMetrics
+        let openMetrics = (correctionDirectionIsOpen == isOpen ? correctedOpenMetrics : nil)
+            ?? (hasMatchingCachedOpen ? settledOpenMetrics : nil) ?? estimate?.metrics
+        let correction = correctionDirectionIsOpen == isOpen ? correctedOpenRect : nil
+        let offViewport = settledOpenCacheKey == openCacheKey ? settledRingOffViewport : (estimate?.offViewport ?? true)
+        let openTarget = AIUsageFlightTargetResolver.resolve(
+            settledOpenFrame: settledContentFrame,
+            cachedOpenRect: hasMatchingCachedOpen ? settledOpenRingRect : nil,
+            estimatedOpenRect: estimate?.rect,
+            anchor: isOpen ? (isFlightActive ? correction : currentOpenRingRect) : nil,
+            anchorIsSettled: isOpen && (!isFlightActive || correction != nil),
+            closedRect: closedRingRect,
+            settledOffViewport: offViewport,
+            isOpen: true,
+            isAIUsageTab: true,
+            isFlightActive: isFlightActive
+        )
+        let closeTarget = AIUsageFlightTargetResolver.resolve(
+            settledOpenFrame: settledContentFrame,
+            cachedOpenRect: nil, estimatedOpenRect: nil, anchor: nil, anchorIsSettled: false,
+            closedRect: closedRingRect, settledOffViewport: offViewport,
+            isOpen: false, isAIUsageTab: true, isFlightActive: isFlightActive
+        )
+        let openingMetrics = openMetrics ?? closedMetrics
+        let closingMetrics = closedMetrics ?? openMetrics
+        let renderable = NotchAIUsageFlightEligibility(
+            opening: pinnedRing != nil && openTarget != nil && openingMetrics != nil,
+            closing: pinnedRing != nil && closeTarget != nil && closingMetrics != nil
+        )
+        let target = isAIUsageTab ? (isOpen ? openTarget : closeTarget) : nil
+        let targetRingRect = target?.rect ?? closedRingRect
+        let targetMetrics = isOpen ? openingMetrics : closingMetrics
+        let targetOpenProgress = target?.openProgress ?? 0
+        // SwiftUI retargets the same mounted Animatable view from its presentation value,
+        // including reversals. A single settled correction uses only the remaining timeline.
+        let remaining = max(0.02, NotchLyricMotion.openFlightDuration
+            - (ProcessInfo.processInfo.systemUptime - (diagnosticOpenStartedAt ?? ProcessInfo.processInfo.systemUptime)))
         let flightAnimation: Animation? = isFlightActive
-            ? (isOpen ? NotchLyricMotion.openAnimation : NotchLyricMotion.closeAnimation)
+            ? (isOpen ? (correction == nil ? NotchLyricMotion.openAnimation
+                : .timingCurve(0.22, 1, 0.36, 1, duration: remaining)) : NotchLyricMotion.closeAnimation)
             : nil
-        let showFlight = isFlightActive
-            && pinnedRing != nil
-            && targetRingRect.width > 0
-            && targetMetrics != nil
+        let currentFrameVisibility = AIUsageFlightTargetResolver.visibility(
+            isFlightActive: visibility.showOverlay,
+            hasRenderableTarget: target != nil && targetMetrics != nil && pinnedRing != nil
+        )
+        let showFlight = currentFrameVisibility.showOverlay
         let gestureOpacity: Double = (gestureProgress != 0 && isOpen)
             ? 1.0 - min(abs(gestureProgress) * 0.1, 0.3)
             : 1.0
@@ -1457,7 +1504,40 @@ struct NotchAIUsageFlightOverlay: View {
         .onAppear {
             syncSettledEndpoints(isPinnedRing: pinnedRing != nil, openCacheKey: openCacheKey)
         }
+        // Preflight both directions while idle so the parent's shared decision is ready at
+        // the first state change. Layout changes may still invalidate it during a flight.
+        .onChange(of: renderable, initial: true) { _, candidate in
+            if eligibility != candidate {
+                eligibility = candidate
+            }
+        }
+        .onChange(of: [isOpen, isFlightActive, showFlight]) { _, _ in
+            AIUsageFlightDiagnostics.logger.debug("event=7 time=\(ProcessInfo.processInfo.systemUptime, privacy: .public) open=\(isOpen ? 1 : 0, privacy: .public) active=\(isFlightActive ? 1 : 0, privacy: .public) overlay=\(showFlight ? 1 : 0, privacy: .public) native=\(visibility.showNativeRings ? 1 : 0, privacy: .public)")
+        }
+        .onChange(of: isOpen) { _, open in
+            diagnosticOpenStartedAt = ProcessInfo.processInfo.systemUptime
+            diagnosticSawOpenAnchor = false
+            correctedOpenRect = nil
+            correctedOpenMetrics = nil
+            correctionDirectionIsOpen = open
+            AIUsageFlightDiagnostics.logger.debug("event=2 time=\(ProcessInfo.processInfo.systemUptime, privacy: .public) open=\(open ? 1 : 0, privacy: .public)")
+            if open, currentOpenRingRect != nil {
+                logFirstOpenAnchor()
+            }
+        }
         .onChange(of: isFlightActive) { _, active in
+            if active {
+                let oldParts = settledOpenCacheKey.split(separator: "|", omittingEmptySubsequences: false)
+                let newParts = openCacheKey.split(separator: "|", omittingEmptySubsequences: false)
+                let oldPin = oldParts.dropLast(2).joined(separator: "|")
+                let newPin = newParts.dropLast(2).joined(separator: "|")
+                let pinMismatch = oldPin != newPin
+                let countMismatch = oldParts.dropLast().last != newParts.dropLast().last
+                let sizeMismatch = oldParts.last != newParts.last
+                AIUsageFlightDiagnostics.logger.debug("event=3 time=\(ProcessInfo.processInfo.systemUptime, privacy: .public) active=1 cache=\(hasMatchingCachedOpen ? 1 : 0, privacy: .public) pinMismatch=\(pinMismatch ? 1 : 0, privacy: .public) countMismatch=\(countMismatch ? 1 : 0, privacy: .public) sizeMismatch=\(sizeMismatch ? 1 : 0, privacy: .public) current=\(currentOpenRingRect == nil ? 0 : 1, privacy: .public) progress=\(Double(targetOpenProgress), privacy: .public)")
+            } else {
+                AIUsageFlightDiagnostics.logger.debug("event=3 time=\(ProcessInfo.processInfo.systemUptime, privacy: .public) active=0")
+            }
             if !active {
                 syncSettledEndpoints(isPinnedRing: pinnedRing != nil, openCacheKey: openCacheKey)
             }
@@ -1466,7 +1546,36 @@ struct NotchAIUsageFlightOverlay: View {
             guard !isFlightActive, !isOpen else { return }
             syncClosedEndpoints(isPinnedRing: pinnedRing != nil)
         }
+        .onChange(of: targetRingRect) { _, rect in
+            AIUsageFlightDiagnostics.logger.debug("event=5 time=\(ProcessInfo.processInfo.systemUptime, privacy: .public) active=\(showFlight ? 1 : 0, privacy: .public) open=\(isOpen ? 1 : 0, privacy: .public) x=\(Double(rect.midX), privacy: .public) y=\(Double(rect.midY), privacy: .public) width=\(Double(rect.width), privacy: .public) progress=\(Double(targetOpenProgress), privacy: .public)")
+        }
+        .task(id: SettledProbe(rect: currentOpenRingRect, isOpen: isOpen,
+                               isActive: isFlightActive, cacheKey: openCacheKey)) {
+            guard isOpen, isFlightActive, correctedOpenRect == nil,
+                  let candidate = currentOpenRingRect, let began = diagnosticOpenStartedAt else { return }
+            let earliest = began + NotchLyricMotion.openFlightDuration * 0.8
+            let delay = max(0.08, earliest - ProcessInfo.processInfo.systemUptime)
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled, isOpen, isFlightActive, correctedOpenRect == nil,
+                  candidate != closedRingRect else { return }
+            // Only this settled observation may change the destination. No per-frame chasing.
+            let finalViewport = CGRect(x: settledContentFrame.minX, y: settledContentFrame.minY + 23,
+                width: settledContentFrame.width, height: max(0, settledContentFrame.height - 23))
+            if !finalViewport.insetBy(dx: -4, dy: -4).contains(CGPoint(x: candidate.midX, y: candidate.midY)) {
+                settledRingOffViewport = true
+                settledOpenCacheKey = openCacheKey
+                return
+            }
+            let differs = abs(candidate.midX - targetRingRect.midX) > 1
+                || abs(candidate.midY - targetRingRect.midY) > 1
+                || abs(candidate.width - targetRingRect.width) > 1
+            correctedOpenRect = differs ? candidate : targetRingRect
+            correctedOpenMetrics = differs ? anchors.openMetrics : openMetrics
+        }
         .onChange(of: currentOpenRingRect) { _, _ in
+            if isOpen, currentOpenRingRect != nil, !diagnosticSawOpenAnchor {
+                logFirstOpenAnchor()
+            }
             guard !isFlightActive, isOpen else { return }
             syncOpenEndpoints(isPinnedRing: pinnedRing != nil, openCacheKey: openCacheKey)
         }
@@ -1475,15 +1584,51 @@ struct NotchAIUsageFlightOverlay: View {
             syncOpenEndpoints(isPinnedRing: pinnedRing != nil, openCacheKey: openCacheKey)
         }
         .onChange(of: pinnedRingID) { _, _ in
-            if !isOpen {
-                settledOpenCacheKey = ""
-                settledOpenRingRect = .zero
-                settledOpenMetrics = nil
-            }
             if !isFlightActive {
                 syncSettledEndpoints(isPinnedRing: pinnedRing != nil, openCacheKey: openCacheKey)
             }
         }
+    }
+
+    private struct SettledProbe: Equatable {
+        let rect: CGRect?
+        let isOpen: Bool
+        let isActive: Bool
+        let cacheKey: String
+    }
+
+    private func estimatedEndpoint(pinnedRing: (provider: AIProviderID, group: AIUsageRingGroup)?)
+        -> (rect: CGRect, metrics: AIUsageRingFlightMetrics, offViewport: Bool)? {
+        guard let pinnedRing,
+              let providerIndex = usageManager.enabledProviders.firstIndex(of: pinnedRing.provider) else { return nil }
+        let providers = usageManager.enabledProviders.count
+        let columns = (providers == 2 || providers == 4) ? 2 : 3
+        let groups = Array(AIUsageRingGroup.build(from: usageManager.snapshots[pinnedRing.provider]?.windows ?? []).prefix(3))
+        guard let groupIndex = groups.firstIndex(where: { $0.id == pinnedRing.group.id }) else { return nil }
+        let count = groups.count
+        let cardWidth = (settledContentFrame.width - CGFloat(columns - 1) * 6) / CGFloat(columns)
+        let cellWidth = (cardWidth - 10 - CGFloat(max(0, count - 1)) * (count == 2 ? 4 : 3)) / CGFloat(max(1, count))
+        let size: CGFloat = count == 1 ? 30 : (count == 2 ? 23 : 15.5)
+        let metrics = AIUsageRingFlightMetrics(
+            ringSize: size, outerLineWidth: count == 1 ? 2.8 : (count == 2 ? 2.3 : 1.9),
+            innerLineWidth: count == 1 ? 2.5 : (count == 2 ? 2.1 : 1.7),
+            ringGap: count == 1 ? 1.7 : (count == 2 ? 1.2 : 1), iconSize: 9.5,
+            showsCenterLabel: count == 1 && pinnedRing.group.innerWindow == nil
+        )
+        let row = providerIndex / columns
+        let x = CGFloat(providerIndex % columns) * (cardWidth + 6) + 5
+            + CGFloat(groupIndex) * (cellWidth + (count == 2 ? 4 : 3))
+            + (count == 1 ? 21.5 : (count == 2 ? 17 : 11.75))
+        let y: CGFloat = 23 + CGFloat(row) * 70 + 41
+        return (CGRect(x: x - size / 2, y: y - size / 2, width: size, height: size), metrics,
+                y > settledContentFrame.height || row > 1)
+    }
+
+    private func logFirstOpenAnchor() {
+        diagnosticSawOpenAnchor = true
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = diagnosticOpenStartedAt.map { (now - $0) * 1000 } ?? -1
+        AIUsageFlightDiagnostics.logger.debug("event=4 time=\(now, privacy: .public) elapsedMS=\(elapsed, privacy: .public) active=\(isFlightActive ? 1 : 0, privacy: .public) visible=\(isOpenRingVisibleInViewport ? 1 : 0, privacy: .public)")
     }
 
     private func syncSettledEndpoints(isPinnedRing: Bool, openCacheKey: String) {
@@ -1514,11 +1659,18 @@ struct NotchAIUsageFlightOverlay: View {
            let ringRect = currentOpenRingRect,
            let metrics = anchors.openMetrics
         {
-            settledOpenRingRect = ringRect
+            settledOpenRingRect = ringRect.offsetBy(dx: -settledContentFrame.minX, dy: -settledContentFrame.minY)
+            settledRingOffViewport = false
             settledOpenMetrics = metrics
             settledOpenCacheKey = openCacheKey
             if !hasOpenAnchor { hasOpenAnchor = true }
         } else {
+            // This method runs only outside the flight: scrolling a settled ring out of
+            // view must invalidate visibility, without discarding its last-known offset.
+            if isAIUsageTab && isPinnedRing {
+                settledRingOffViewport = true
+                settledOpenCacheKey = openCacheKey
+            }
             if hasOpenAnchor { hasOpenAnchor = false }
         }
     }

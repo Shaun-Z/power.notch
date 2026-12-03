@@ -7,6 +7,7 @@
 
 import AppKit
 import Foundation
+import LocalAuthentication
 import Security
 import SwiftUI
 
@@ -116,7 +117,7 @@ enum AIProviderID: String, CaseIterable, Identifiable, Codable, Sendable {
         case .codex:
             return "Auto-reads ~/.codex/auth.json or ~/.local/share/opencode/auth.json (openai), or enter an OAuth token."
         case .claude:
-            return "Auto-reads ~/.claude/.credentials.json, ~/.local/share/opencode/auth.json (anthropic), or enter an OAuth token / Admin key (sk-ant-admin...)."
+            return "Automatically reads quota from ~/.claude.json or the Claude CLI. The OAuth fallback uses a local credential file or the opt-in macOS Keychain read. You can also enter an OAuth token or Admin key (sk-ant-admin...)."
         case .antigravity:
             return "Auto-probes `agy --print /usage` CLI & local conversation DBs (~/.gemini/antigravity), or enter a Google Cloud Code OAuth access token."
         case .copilot:
@@ -334,6 +335,10 @@ struct AIUsageRingGroup: Identifiable {
     private static func classifyWindow(_ window: AIUsageRateWindow) -> (poolKey: String, poolLabel: String, slot: WindowSlot) {
         let label = window.label
         let lower = label.lowercased()
+
+        if window.id.hasPrefix("claude_scoped_") {
+            return (window.id, shortSingleLabel(for: window), .other)
+        }
 
         // Named model pools with explicit " 5h" or " Weekly" suffix (e.g. Antigravity)
         if label.hasSuffix(" 5h") {
@@ -884,6 +889,20 @@ enum AIUsageKeychainStore {
     static func writeSecret(_ value: String, for provider: AIProviderID, kind: String = "secret") {
         let key = "\(provider.rawValue).\(kind)"
         store.write(value, account: key)
+    }
+
+    /// Attributes only; never request secret data or display authentication UI.
+    static func externalGenericPasswordExists(service: String) -> Bool {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecUseAuthenticationContext as String: context
+        ]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
     }
 
     /// Reads an external Keychain item (such as `Claude Code-credentials`) ONLY when the user

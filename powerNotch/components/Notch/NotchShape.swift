@@ -726,9 +726,8 @@ struct NotchGlassBackground: View {
 /// - While media is playing: crossfades into a music-themed fluid spectrum rim driven by
 ///   multi-band harmonic light waves.
 ///
-/// IMPORTANT: `rimShape` and `clipNotchShape` intentionally live OUTSIDE `TimelineView` and use
-/// only scoped `.animation(_:body:)` on `.opacity(...)` so they inherit 100% of `mainLayout`'s
-/// exact `NotchLyricMotion` animation curve with zero staggered/double rim scaling.
+/// Keep shape transitions on the layout animation. The spectrum clock only supplies colors;
+/// the scoped opacity animation fades the rim in and out independently.
 struct NotchLiquidGlassRim: View {
     let isOpen: Bool
     let topCornerRadius: CGFloat
@@ -861,7 +860,7 @@ struct NotchLiquidGlassRim: View {
         }
     }
 
-    private struct ThemeRimPalette {
+    private struct ThemeRimPalette: Equatable {
         let primary: Color
         let harmonic: Color
         let highlight: Color
@@ -922,7 +921,8 @@ struct NotchLiquidGlassRim: View {
                 view.opacity(showBaseGlassRim ? (isOpen ? 0.82 : 0.90) : 0.0)
             }
 
-            // MARK: B. Music-Themed Fluid Spectrum Rim (shown only while media is playing)
+            // The masks retain their SwiftUI shape animations. The light fields use a
+            // common Core Animation phase and do not invalidate layout on every frame.
             ZStack {
                 if outwardMusicGlow {
                     // Notched displays: outward-only ambient halo, near-rim bloom, and fine outer
@@ -1155,128 +1155,245 @@ struct NotchLiquidGlassRim: View {
         }
     }
 
-    @ViewBuilder
     private func fluidSpectrumLightField(
         palette: ThemeRimPalette,
         isCausticPass: Bool,
         canvasBleed: CGFloat = 0
     ) -> some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !showFluidMusicRim)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
+        SpectrumLightField(
+            palette: palette, isCaustic: isCausticPass, isPlaying: showFluidMusicRim,
+            topPresence: topEdgePresence, bleed: canvasBleed
+        )
+    }
 
-            // Multi-band harmonic spectrum synthesis (organic bass swell + flowing wing waves + treble crest)
-            let phrasing = 0.72 + 0.28 * sin(t * 0.65)
-            let bassRaw = 0.5 + 0.5 * (0.62 * sin(t * 3.7) + 0.38 * sin(t * 5.9 + 1.1))
-            let bass = max(0.18, min(1.0, bassRaw * phrasing))
-            let lowMid = 0.5 + 0.5 * (0.58 * sin(t * 4.9 + 0.7) + 0.42 * cos(t * 7.3 + 2.1))
-            let mid = 0.5 + 0.5 * (0.55 * sin(t * 6.3 + 2.4) + 0.45 * sin(t * 9.1 + 0.4))
-            let highMid = 0.5 + 0.5 * (0.58 * cos(t * 5.4 + 1.8) + 0.42 * sin(t * 8.6 + 3.0))
-            let treble = 0.5 + 0.5 * (0.50 * sin(t * 8.1 + 0.9) + 0.50 * cos(t * 11.7 + 1.5))
+    private struct SpectrumLightField: NSViewRepresentable {
+        let palette: ThemeRimPalette
+        let isCaustic: Bool
+        let isPlaying: Bool
+        let topPresence: CGFloat
+        let bleed: CGFloat
 
-            let drift = 0.22 * sin(t * 1.15)
-            let bassX = 0.50 + 0.08 * sin(t * 1.4)
-            let leftX = 0.14 + 0.14 * sin(t * 1.85 + 0.6)
-            let leftY = 0.72 + 0.22 * cos(t * 1.55)
-            let rightX = 0.86 + 0.14 * sin(t * 2.05 + 2.8)
-            let rightY = 0.72 + 0.22 * cos(t * 1.65 + 1.1)
-            let trebleX = 0.50 + 0.38 * sin(t * 1.35 + 1.2)
+        func makeNSView(context: Context) -> SpectrumLightView {
+            SpectrumLightView()
+        }
 
-            GeometryReader { geo in
-                let maxDim = max(geo.size.width, geo.size.height, 1)
-                let notchBottomY = max(0.45, (geo.size.height - canvasBleed) / max(geo.size.height, 1))
+        func updateNSView(_ view: SpectrumLightView, context: Context) {
+            view.configure(
+                palette: palette, isCaustic: isCaustic, isPlaying: isPlaying,
+                topPresence: topPresence, bleed: bleed
+            )
+        }
+    }
 
-                let stop1 = min(0.42, max(0.08, 0.25 + drift * 0.6))
-                let stop3 = max(0.58, min(0.92, 0.75 + drift * 0.6))
-                let stop2 = min(stop3 - 0.01, max(stop1 + 0.01, 0.50 - drift * 0.45))
+    private final class SpectrumLightView: NSView {
+        private struct Wave {
+            let center: CGPoint
+            let opacity: Double
+            let radius: Double
+        }
 
-                ZStack {
-                    // Flowing themed specular base gradient
-                    LinearGradient(
-                        stops: [
-                            .init(color: (isCausticPass ? palette.deepGlow : palette.highlight).opacity(isCausticPass ? 0.34 : 0.54), location: 0.0),
-                            .init(color: palette.primary.opacity(isCausticPass ? 0.58 : 0.42), location: stop1),
-                            .init(color: palette.harmonic.opacity(isCausticPass ? 0.72 : 0.56), location: stop2),
-                            .init(color: palette.primary.opacity(isCausticPass ? 0.58 : 0.44), location: stop3),
-                            .init(color: (isCausticPass ? palette.deepGlow : palette.highlight).opacity(isCausticPass ? 0.34 : 0.68), location: 1.0)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    .opacity(isCausticPass ? (0.54 + bass * 0.38) : (0.70 + mid * 0.24))
+        private struct Frame {
+            let baseOpacity: [Double]
+            let stops: [NSNumber]
+            let waves: [Wave]
+        }
 
-                    // Center-bottom bass fluid pulse riding along the bottom bezel edge
-                    RadialGradient(
-                        colors: [
-                            palette.primary.opacity(0.48 + bass * 0.50),
-                            palette.primary.opacity(0.0)
-                        ],
-                        center: UnitPoint(x: bassX, y: notchBottomY),
-                        startRadius: 0,
-                        endRadius: maxDim * (0.20 + bass * 0.22)
-                    )
+        // All harmonics are rounded to complete periods within the loop. This keeps
+        // the movement continuous through repeat boundaries on the render server.
+        private static let loopDuration: Double = 16
+        private static let sampleCount = Int((loopDuration / NotchPlaybackPolicy.rimFrameInterval).rounded())
+        private static let frames: [Frame] = (0...sampleCount).map { frame in
+            let fraction = Double(frame) / Double(sampleCount)
+            func phase(_ speed: Double, _ offset: Double = 0) -> Double {
+                2 * .pi * fraction * (speed * loopDuration / (2 * .pi)).rounded() + offset
+            }
+            let phrasing = 0.72 + 0.28 * sin(phase(0.65))
+            let bass = max(0.18, min(1.0, (0.5 + 0.5 *
+                (0.62 * sin(phase(3.7)) + 0.38 * sin(phase(5.9, 1.1)))) * phrasing))
+            let low = 0.5 + 0.5 * (0.58 * sin(phase(4.9, 0.7)) + 0.42 * cos(phase(7.3, 2.1)))
+            let mid = 0.5 + 0.5 * (0.55 * sin(phase(6.3, 2.4)) + 0.45 * sin(phase(9.1, 0.4)))
+            let high = 0.5 + 0.5 * (0.58 * cos(phase(5.4, 1.8)) + 0.42 * sin(phase(8.6, 3)))
+            let treble = 0.5 + 0.5 * (0.50 * sin(phase(8.1, 0.9)) + 0.50 * cos(phase(11.7, 1.5)))
+            let drift = 0.22 * sin(phase(1.15))
+            let stop1 = min(0.42, max(0.08, 0.25 + drift * 0.6))
+            let stop3 = max(0.58, min(0.92, 0.75 + drift * 0.6))
+            let stop2 = min(stop3 - 0.01, max(stop1 + 0.01, 0.50 - drift * 0.45))
 
-                    // Left-wing low-mid fluid wave
-                    RadialGradient(
-                        colors: [
-                            palette.harmonic.opacity(0.38 + lowMid * 0.55),
-                            palette.harmonic.opacity(0.0)
-                        ],
-                        center: UnitPoint(x: leftX, y: leftY * notchBottomY),
-                        startRadius: 0,
-                        endRadius: maxDim * (0.16 + lowMid * 0.16)
-                    )
+            func wave(_ x: Double, _ y: Double, _ opacity: Double, _ radius: Double) -> Wave {
+                Wave(center: CGPoint(x: x, y: y), opacity: opacity, radius: radius)
+            }
+            return Frame(
+                baseOpacity: [0.70 + mid * 0.24, 0.54 + bass * 0.38],
+                stops: [0, stop1, stop2, stop3, 1].map { NSNumber(value: $0) },
+                waves: [
+                    wave(0.50 + 0.08 * sin(phase(1.4)), 1, 0.48 + bass * 0.50, 0.20 + bass * 0.22),
+                    wave(0.14 + 0.14 * sin(phase(1.85, 0.6)), 0.72 + 0.22 * cos(phase(1.55)),
+                         0.38 + low * 0.55, 0.16 + low * 0.16),
+                    wave(0.86 + 0.14 * sin(phase(2.05, 2.8)), 0.72 + 0.22 * cos(phase(1.65, 1.1)),
+                         0.38 + high * 0.55, 0.16 + high * 0.16),
+                    wave(0.50 + 0.38 * sin(phase(1.35, 1.2)), 0.96,
+                         0.42 + treble * 0.54, 0.12 + treble * 0.12),
+                    wave(0.50 - 0.12 * cos(phase(1.55, 0.5)), 0,
+                         0.44 + mid * 0.48, 0.18 + mid * 0.20),
+                    wave(0.50 - 0.36 * sin(phase(1.25, 0.9)), 0.04,
+                         0.38 + treble * 0.50, 0.12 + treble * 0.12),
+                ]
+            )
+        }
 
-                    // Right-wing high-mid fluid wave
-                    RadialGradient(
-                        colors: [
-                            palette.harmonic.opacity(0.38 + highMid * 0.55),
-                            palette.harmonic.opacity(0.0)
-                        ],
-                        center: UnitPoint(x: rightX, y: rightY * notchBottomY),
-                        startRadius: 0,
-                        endRadius: maxDim * (0.16 + highMid * 0.16)
-                    )
+        private let unit = CALayer()
+        private let base = CAGradientLayer()
+        private let bottom = CALayer()
+        private let top = CALayer()
+        private let waves = (0..<6).map { _ in CAGradientLayer() }
+        private var palette: ThemeRimPalette?
+        private var isCaustic = false
+        private var isPlaying = false
+        private var bleed: CGFloat = 0
 
-                    // Treble glass-white specular crest gliding along the bottom arc
-                    RadialGradient(
-                        colors: [
-                            palette.highlight.opacity(0.42 + treble * 0.54),
-                            palette.highlight.opacity(0.0)
-                        ],
-                        center: UnitPoint(x: trebleX, y: notchBottomY * 0.96),
-                        startRadius: 0,
-                        endRadius: maxDim * (0.12 + treble * 0.12)
-                    )
+        override var isFlipped: Bool { true }
 
-                    if topEdgePresence > 0.001 {
-                        // Top-edge harmonic fluid pulse & counter-gliding specular crest so the
-                        // entire 360° perimeter of the floating Dynamic Island glows evenly,
-                        // fading smoothly in/out during Hanging Notch <-> Dynamic Island morphing.
-                        let topPulseX = 0.50 - 0.12 * cos(t * 1.55 + 0.5)
-                        let topCrestX = 0.50 - 0.36 * sin(t * 1.25 + 0.9)
+        init() {
+            super.init(frame: .zero)
+            wantsLayer = true
+            layer?.masksToBounds = true
+            for group in [unit, bottom, top] {
+                group.anchorPoint = .zero
+                group.bounds = CGRect(x: 0, y: 0, width: 1, height: 1)
+            }
+            layer?.addSublayer(unit)
+            base.frame = unit.bounds
+            base.startPoint = .zero
+            base.endPoint = CGPoint(x: 1, y: 1)
+            unit.addSublayer(base)
+            unit.addSublayer(bottom)
+            unit.addSublayer(top)
+            for (index, wave) in waves.enumerated() {
+                wave.type = .radial
+                wave.startPoint = CGPoint(x: 0.5, y: 0.5)
+                wave.endPoint = CGPoint(x: 1, y: 1)
+                (index < 4 ? bottom : top).addSublayer(wave)
+            }
+        }
 
-                        RadialGradient(
-                            colors: [
-                                palette.primary.opacity((0.44 + mid * 0.48) * topEdgePresence),
-                                palette.primary.opacity(0.0)
-                            ],
-                            center: UnitPoint(x: topPulseX, y: 0.0),
-                            startRadius: 0,
-                            endRadius: maxDim * (0.18 + mid * 0.20)
-                        )
+        required init?(coder: NSCoder) { nil }
 
-                        RadialGradient(
-                            colors: [
-                                palette.highlight.opacity((0.38 + treble * 0.50) * topEdgePresence),
-                                palette.highlight.opacity(0.0)
-                            ],
-                            center: UnitPoint(x: topCrestX, y: 0.04),
-                            startRadius: 0,
-                            endRadius: maxDim * (0.12 + treble * 0.12)
-                        )
-                    }
+        func configure(
+            palette: ThemeRimPalette, isCaustic: Bool, isPlaying: Bool,
+            topPresence: CGFloat, bleed: CGFloat
+        ) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if self.palette != palette || self.isCaustic != isCaustic {
+                let restart = self.isCaustic != isCaustic
+                self.palette = palette
+                self.isCaustic = isCaustic
+                updateColors(palette)
+                if restart && self.isPlaying && isPlaying { startAnimation() }
+            }
+            if top.opacity != Float(topPresence) { top.opacity = Float(topPresence) }
+            if self.bleed != bleed {
+                self.bleed = bleed
+                needsLayout = true
+            }
+            if self.isPlaying != isPlaying {
+                self.isPlaying = isPlaying
+                if isPlaying {
+                    startAnimation()
+                } else {
+                    stopAnimation()
                 }
             }
+            CATransaction.commit()
+        }
+
+        override func layout() {
+            super.layout()
+            guard bounds.width > 0, bounds.height > 0 else { return }
+            let width = bounds.width
+            let height = bounds.height
+            let diameter = 2 * max(width, height)
+            let bottomY = max(0.45, (height - bleed) / height)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            unit.setAffineTransform(CGAffineTransform(scaleX: width, y: height))
+            bottom.setAffineTransform(CGAffineTransform(scaleX: 1, y: bottomY))
+            for (index, wave) in waves.enumerated() {
+                let yScale = index < 4 ? bottomY : 1
+                wave.bounds = CGRect(x: 0, y: 0, width: diameter / width, height: diameter / (height * yScale))
+            }
+            CATransaction.commit()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil {
+                stopAnimation()
+            } else if isPlaying {
+                startAnimation()
+            }
+        }
+
+        private func updateColors(_ palette: ThemeRimPalette) {
+            func color(_ value: Color, alpha: CGFloat) -> CGColor {
+                let rgb = NSColor(value).usingColorSpace(.sRGB) ?? NSColor(value)
+                return rgb.withAlphaComponent(alpha).cgColor
+            }
+            let edge = isCaustic ? palette.deepGlow : palette.highlight
+            base.colors = [
+                color(edge, alpha: isCaustic ? 0.34 : 0.54),
+                color(palette.primary, alpha: isCaustic ? 0.58 : 0.42),
+                color(palette.harmonic, alpha: isCaustic ? 0.72 : 0.56),
+                color(palette.primary, alpha: isCaustic ? 0.58 : 0.44),
+                color(edge, alpha: isCaustic ? 0.34 : 0.68),
+            ]
+            base.locations = Self.frames[0].stops
+            let colors = [palette.primary, palette.harmonic, palette.harmonic,
+                          palette.highlight, palette.primary, palette.highlight]
+            for (wave, value) in zip(waves, colors) {
+                wave.colors = [color(value, alpha: 1), color(value, alpha: 0)]
+            }
+        }
+
+        private func startAnimation() {
+            let frames = Self.frames
+            let origin = CACurrentMediaTime()
+            let start = origin - origin.truncatingRemainder(dividingBy: Self.loopDuration)
+            func animate(_ layer: CALayer, _ path: String, _ values: [Any]) {
+                let animation = CAKeyframeAnimation(keyPath: path)
+                animation.values = values
+                animation.duration = Self.loopDuration
+                animation.beginTime = layer.convertTime(start, from: nil)
+                animation.repeatCount = .infinity
+                layer.add(animation, forKey: path)
+            }
+            let variant = isCaustic ? 1 : 0
+            animate(base, "locations", frames.map(\.stops))
+            animate(base, "opacity", frames.map { $0.baseOpacity[variant] })
+            for (index, wave) in waves.enumerated() {
+                animate(wave, "position", frames.map { NSValue(point: $0.waves[index].center) })
+                animate(wave, "opacity", frames.map { $0.waves[index].opacity })
+                animate(wave, "transform.scale", frames.map { $0.waves[index].radius })
+            }
+        }
+
+        private func stopAnimation() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if let displayed = base.presentation() {
+                base.locations = displayed.locations
+                base.opacity = displayed.opacity
+            }
+            base.removeAllAnimations()
+            for wave in waves {
+                if let displayed = wave.presentation() {
+                    wave.position = displayed.position
+                    wave.opacity = displayed.opacity
+                    wave.transform = displayed.transform
+                }
+                wave.removeAllAnimations()
+            }
+            CATransaction.commit()
         }
     }
 }

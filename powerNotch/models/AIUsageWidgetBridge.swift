@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import Defaults
 import Foundation
 import SwiftUI
 import WidgetKit
@@ -22,9 +23,18 @@ enum AIUsageWidgetSync {
         snapshots: [AIProviderID: AIProviderSnapshot],
         dailyHistories: [AIProviderID: [AIUsageWidgetDailyPoint]] = [:],
         hourlyHistories: [AIProviderID: [AIUsageWidgetDailyPoint]] = [:],
+        deviceHistories: [AIProviderID: [AIUsageWidgetDeviceHistory]] = [:],
         showRemainingPercent: Bool,
         hideAccountEmails: Bool
     ) {
+        let timeZone = TimeZone.current
+        let opaqueIDSalt: String? = {
+            guard !deviceHistories.isEmpty else { return nil }
+            if let saved = Defaults[.aiUsageWidgetDeviceIDSalt] { return saved }
+            let salt = UUID().uuidString
+            Defaults[.aiUsageWidgetDeviceIDSalt] = salt
+            return salt
+        }()
         let pages: [AIUsageWidgetProviderPage] = enabledProviders.map { provider in
             let snap = snapshots[provider]
             let accentRGB = rgbComponents(for: provider.accentColor)
@@ -97,8 +107,23 @@ enum AIUsageWidgetSync {
                 ringGroups: groups,
                 balance: widgetBalance,
                 dailyHistory: history,
-                hourlyHistory: hourlyHistory,
-                costCurrencySymbol: currencySymbol
+                hourlyHistory: hourlyHistory.map { $0.widgetHour(in: timeZone) },
+                costCurrencySymbol: currencySymbol,
+                deviceHistories: deviceHistories[provider].map {
+                    AIUsageWidgetDeviceSelection.labeledHistories(
+                        $0, hideDeviceNames: hideAccountEmails, opaqueIDSalt: opaqueIDSalt
+                    ).map { history in
+                        AIUsageWidgetDeviceHistory(
+                            deviceID: history.deviceID,
+                            displayName: history.displayName,
+                            platform: history.platform,
+                            isLocal: history.isLocal,
+                            updatedAt: history.updatedAt,
+                            dailyHistory: history.dailyHistory,
+                            hourlyHistory: history.hourlyHistory.map { $0.widgetHour(in: timeZone) }
+                        )
+                    }
+                }
             )
         }
 

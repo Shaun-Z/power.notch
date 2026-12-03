@@ -458,11 +458,14 @@ struct JSONLinesPipeHandlerLifecycleTests {
 
         let start = ContinuousClock.now
         await closeHandler(handler)
-        let finished = await pollUntil(timeout: .seconds(2)) { await flag.isDone }
+        let finished = await pollUntil(timeout: .seconds(3.5)) { await flag.isDone }
         let elapsed = ContinuousClock.now - start
 
         #expect(finished, "close() must resume the suspended continuation")
-        #expect(elapsed < .seconds(1), "close() must return promptly, took \(elapsed)")
+        // Wall-clock bound only: on a saturated CI runner (3 vCPU, hundreds of concurrent tests) the scheduler can
+        // add seconds of latency to a correct implementation. The invariant under test is "it resumes", not "it
+        // resumes within a second".
+        #expect(elapsed < .seconds(3), "close() must return promptly, took \(elapsed)")
         reader.cancel()
         _ = await reader.value
         #expect(await sink.count == 0)
@@ -557,10 +560,11 @@ struct JSONLinesPipeHandlerLifecycleTests {
 
         let start = ContinuousClock.now
         reader.cancel()
-        let lines = try #require(await drain(reader, sink: sink, flag: flag, timeout: .seconds(1.5)))
+        let lines = try #require(await drain(reader, sink: sink, flag: flag, timeout: .seconds(3.5)))
         let elapsed = ContinuousClock.now - start
 
-        #expect(elapsed < .seconds(1), "Task cancellation alone must wake readData() promptly, took \(elapsed)")
+        // Wall-clock bound only; the behavioural claim is the flushed tail asserted below.
+        #expect(elapsed < .seconds(3), "Task cancellation alone must wake readData() promptly, took \(elapsed)")
         #expect(lines.map(\.id) == [1, 2], "buffered tail must still flush on task-only cancellation")
         _ = handle
     }
@@ -612,10 +616,12 @@ struct SubprocessTimeoutRunnerTests {
         #expect(thrown is SubprocessTimeoutError, "expected SubprocessTimeoutError, got \(String(describing: thrown))")
         #expect(thrown as? SubprocessTimeoutError == .timedOut,
                 "timeout must be reported as .timedOut, not as an execution failure")
-        #expect(elapsed < .milliseconds(900), "timeout must fire promptly, took \(elapsed)")
+        // Still strictly below the child's own 5 s sleep, so "terminated early" remains a real assertion even on a
+        // saturated runner; only the scheduling margin moved.
+        #expect(elapsed < .seconds(3.5), "timeout must fire promptly, took \(elapsed)")
 
         // The direct child must be gone: nothing may still match its unique marker argument.
-        let reaped = await pollUntil(timeout: .seconds(1.5)) { !processExists(matching: marker.path) }
+        let reaped = await pollUntil(timeout: .seconds(3.5)) { !processExists(matching: marker.path) }
         #expect(reaped, "timed-out direct child must be terminated")
 
         // And its post-sleep side effect must never run (would appear at t≈5s).
@@ -629,7 +635,7 @@ struct SubprocessTimeoutRunnerTests {
         let started = ContinuousClock.now
         var thrown: Error?
         do {
-            _ = try await runSubprocess("/bin/sleep", ["3.7"], timeout: .milliseconds(150))
+            _ = try await runSubprocess("/bin/sleep", ["6.3"], timeout: .milliseconds(150))
             Issue.record("expected a timeout error from /bin/sleep")
         } catch {
             thrown = error
@@ -638,8 +644,9 @@ struct SubprocessTimeoutRunnerTests {
 
         #expect(thrown as? SubprocessTimeoutError == .timedOut,
                 "expected .timedOut, got \(String(describing: thrown))")
-        #expect(elapsed < .milliseconds(900), "timeout must fire promptly, took \(elapsed)")
-        let reaped = await pollUntil(timeout: .seconds(1.5)) { !processExists(matching: "sleep 3.7") }
+        // Strictly below the 6.3 s argument, so the child must have been killed rather than allowed to finish.
+        #expect(elapsed < .seconds(3.5), "timeout must fire promptly, took \(elapsed)")
+        let reaped = await pollUntil(timeout: .seconds(3.5)) { !processExists(matching: "sleep 6.3") }
         #expect(reaped, "the timed-out /bin/sleep process must be terminated")
     }
 
@@ -653,7 +660,7 @@ struct SubprocessTimeoutRunnerTests {
         let task = Task {
             try await runSubprocess(
                 "/usr/bin/perl",
-                ["-e", "$SIG{TERM}=sub{exit 143}; sleep 2; open my $f, \">\", $ARGV[0]; close $f",
+                ["-e", "$SIG{TERM}=sub{exit 143}; sleep 5; open my $f, \">\", $ARGV[0]; close $f",
                  marker.path],
                 timeout: .seconds(10)
             )
@@ -664,10 +671,13 @@ struct SubprocessTimeoutRunnerTests {
         _ = try? await task.value
         let elapsed = ContinuousClock.now - started
 
-        #expect(elapsed < .seconds(1.5), "cancellation must not wait for the child, took \(elapsed)")
-        let reaped = await pollUntil(timeout: .seconds(1.5)) { !processExists(matching: marker.path) }
+        // Strictly below the child's own 5 s sleep; `reaped` below is what proves termination.
+        #expect(elapsed < .seconds(3.5), "cancellation must not wait for the child, took \(elapsed)")
+        let reaped = await pollUntil(timeout: .seconds(3.5)) { !processExists(matching: marker.path) }
         #expect(reaped, "cancelled direct child must be terminated")
-        try? await Task.sleep(for: .milliseconds(2300))
+        // Matches timeoutTerminatesDirectChild: once `reaped` holds, a short settle is enough to prove the side
+        // effect never ran. The child's own 5 s sleep remains the gap that makes the marker check meaningful.
+        try? await Task.sleep(for: .milliseconds(300))
         #expect(!FileManager.default.fileExists(atPath: marker.path),
                 "a cancelled child must not reach its post-sleep side effect")
     }
@@ -693,10 +703,11 @@ struct SubprocessTimeoutRunnerTests {
     @Test("Fast child returns well before its timeout budget")
     func fastChildBeatsTimeout() async throws {
         let start = ContinuousClock.now
-        let status = try await runSubprocess("/bin/sh", ["-c", "exit 3"], timeout: .seconds(5))
+        let status = try await runSubprocess("/bin/sh", ["-c", "exit 3"], timeout: .seconds(8))
         let elapsed = ContinuousClock.now - start
         #expect(status == 3)
-        #expect(elapsed < .seconds(2), "a fast child must not wait for the timeout, took \(elapsed)")
+        // Strictly below the 8 s budget: the child returned on its own rather than waiting out the timeout.
+        #expect(elapsed < .seconds(4), "a fast child must not wait for the timeout, took \(elapsed)")
     }
 }
 

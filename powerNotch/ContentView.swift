@@ -13,6 +13,10 @@ import KeyboardShortcuts
 import SwiftUI
 import SwiftUIIntrospect
 
+extension EnvironmentValues {
+    @Entry var notchPlaybackEffectsVisible = true
+}
+
 @MainActor
 struct ContentView: View {
     @EnvironmentObject var vm: BoringViewModel
@@ -28,6 +32,7 @@ struct ContentView: View {
     @State private var anyDropDebounceTask: Task<Void, Never>?
 
     @State private var gestureProgress: CGFloat = .zero
+    @State private var displaysAreAsleep = false
     @State private var closedAIUsageRightWingWidth: CGFloat = 0
     @State private var isAIUsageFlightTransitioning: Bool = false
     @State private var settledAIUsageFlightOpen: Bool = false
@@ -35,6 +40,7 @@ struct ContentView: View {
     @State private var aiUsageFlightResetTask: Task<Void, Never>?
     @State private var aiUsageFlightHasClosedAnchor: Bool = false
     @State private var aiUsageFlightHasOpenAnchor: Bool = false
+    @State private var aiUsageFlightEligibility = NotchAIUsageFlightEligibility()
 
     @Namespace var albumArtNamespace
 
@@ -486,13 +492,14 @@ struct ContentView: View {
         if isOpen {
             return aiUsageFlightHasClosedAnchor
         } else {
-            return aiUsageFlightHasOpenAnchor && aiUsageFlightHasClosedAnchor
+            return aiUsageFlightHasClosedAnchor && (aiUsageFlightHasOpenAnchor || isAIUsageFlightTransitioning)
         }
     }
 
     private func handleAIUsageNotchStateChange(_ newState: NotchState) {
         aiUsageFlightResetTask?.cancel()
         let newIsOpen = newState == .open
+        AIUsageFlightDiagnostics.logger.debug("event=1 time=\(ProcessInfo.processInfo.systemUptime, privacy: .public) open=\(newIsOpen ? 1 : 0, privacy: .public) active=\(isAIUsageFlightActive ? 1 : 0, privacy: .public) closedAnchor=\(aiUsageFlightHasClosedAnchor ? 1 : 0, privacy: .public) openAnchor=\(aiUsageFlightHasOpenAnchor ? 1 : 0, privacy: .public)")
         let activeTab = newIsOpen ? coordinator.currentView : settledAIUsageOpenTab
         if newIsOpen {
             settledAIUsageOpenTab = coordinator.currentView
@@ -501,7 +508,7 @@ struct ContentView: View {
             && activeTab == .aiUsage
             && (newIsOpen
                 ? aiUsageFlightHasClosedAnchor
-                : (aiUsageFlightHasOpenAnchor && aiUsageFlightHasClosedAnchor))
+                : (aiUsageFlightHasClosedAnchor && (aiUsageFlightHasOpenAnchor || isAIUsageFlightTransitioning)))
 
         guard canAnimate else {
             isAIUsageFlightTransitioning = false
@@ -521,6 +528,10 @@ struct ContentView: View {
     }
 
     var body: some View {
+        let flightVisibility = AIUsageFlightTargetResolver.visibility(
+            isFlightActive: isAIUsageFlightActive,
+            hasRenderableTarget: aiUsageFlightEligibility.canRender(isOpen: vm.notchState == .open)
+        )
         // Calculate scale based on gesture progress only
         let gestureScale: CGFloat = {
             guard gestureProgress != 0 else { return 1.0 }
@@ -529,7 +540,12 @@ struct ContentView: View {
         }()
         
         let isNotchVisible = vm.notchState == .open || vm.effectiveClosedNotchHeight > 0
-        let showFluidRim = shouldShowFluidMusicRim && isNotchVisible
+        let playbackSurfaceVisible = isNotchVisible && (vm.notchState == .open || !vm.hideOnClosed) && !displaysAreAsleep
+        let playbackEffectsVisible = playbackSurfaceVisible && !coordinator.isScreenLocked
+        let showFluidRim = NotchPlaybackPolicy.frameInterval(
+            isPlaying: shouldShowFluidMusicRim, isVisible: playbackSurfaceVisible,
+            isScreenLocked: coordinator.isScreenLocked, notchOpen: vm.notchState == .open, feature: .rim
+        ) != nil
         let showBaseGlassRim = liquidGlassNotch && isNotchVisible && !showFluidRim
 
         // Unified open insets: both Hanging Notch and Dynamic Island share identical inner
@@ -746,14 +762,23 @@ struct ContentView: View {
                 NotchAIUsageFlightOverlay(
                     anchors: anchors,
                     proxy: proxy,
+                    settledContentFrame: CGRect(
+                        x: (windowSize.width - openNotchSize.width) / 2 + openConcentricInset,
+                        y: dynamicIslandTopPadding + openConcentricInset + NotchHeaderMetrics.controlHeight + 8,
+                        width: openNotchSize.width - openConcentricInset * 2,
+                        height: openNotchSize.height - openConcentricInset * 2 - NotchHeaderMetrics.controlHeight - 8
+                    ),
                     isOpen: vm.notchState == .open,
-                    isAIUsageTab: coordinator.currentView == .aiUsage,
+                    isAIUsageTab: (vm.notchState == .open ? coordinator.currentView : settledAIUsageOpenTab) == .aiUsage,
                     isFlightActive: isAIUsageFlightActive,
+                    visibility: flightVisibility,
                     gestureProgress: gestureProgress,
                     hasClosedAnchor: $aiUsageFlightHasClosedAnchor,
-                    hasOpenAnchor: $aiUsageFlightHasOpenAnchor
+                    hasOpenAnchor: $aiUsageFlightHasOpenAnchor,
+                    eligibility: $aiUsageFlightEligibility
                 )
             }
+            .frame(width: windowSize.width, height: windowSize.height, alignment: .top)
             .allowsHitTesting(false)
         }
         .offset(y: dynamicIslandNegativeYOffset)
@@ -784,8 +809,15 @@ struct ContentView: View {
         .background(dragDetector)
         .preferredColorScheme(.dark)
         .environment(\.notchGlassInk, notchInk)
-        .environment(\.isAIUsageFlightActive, isAIUsageFlightActive)
+        .environment(\.notchPlaybackEffectsVisible, playbackEffectsVisible)
+        .environment(\.showNativeAIUsageRings, flightVisibility.showNativeRings)
         .environmentObject(vm)
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in
+            displaysAreAsleep = true
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidWakeNotification)) { _ in
+            displaysAreAsleep = false
+        }
         .onAppear {
             settledAIUsageFlightOpen = (vm.notchState == .open)
             settledAIUsageOpenTab = coordinator.currentView

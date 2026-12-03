@@ -116,6 +116,27 @@ struct AIUsageWidgetSelectChartRangeIntent: AppIntent {
     }
 }
 
+struct AIUsageWidgetSelectChartDeviceIntent: AppIntent {
+    static var title: LocalizedStringResource = "Select Trend Device"
+    static var description = IntentDescription("Show usage trends for all devices or one device.")
+    static var isDiscoverable: Bool { false }
+
+    @Parameter(title: "Device ID")
+    var deviceID: String?
+
+    init() {}
+
+    init(deviceID: String?) {
+        self.deviceID = deviceID
+    }
+
+    func perform() async throws -> some IntentResult {
+        AIUsageWidgetStore.setSelectedChartDeviceID(deviceID)
+        WidgetCenter.shared.reloadTimelines(ofKind: AIUsageWidgetConstants.widgetKind)
+        return .result()
+    }
+}
+
 struct AIUsageWidgetRefreshIntent: AppIntent {
     static var title: LocalizedStringResource = "Refresh AI Usage"
     static var description = IntentDescription("Request PowerNotch to refresh AI usage data.")
