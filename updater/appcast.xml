@@ -3,25 +3,30 @@
     <channel>
         <title>powerNotch</title>
         <item>
-            <title>0.2.0</title>
-            <pubDate>Thu, 03 Dec 2026 04:07:00 +0000</pubDate>
+            <title>0.2.1</title>
+            <pubDate>Fri, 04 Dec 2026 03:51:10 +0000</pubDate>
             <link>https://github.com/Shaun-Z/power.notch/releases</link>
-            <sparkle:version>277</sparkle:version>
-            <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+            <sparkle:version>278</sparkle:version>
+            <sparkle:shortVersionString>0.2.1</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
             <description><![CDATA[## Summary
-- **3-Tier Claude Quota Strategy**: Reads fresh `~/.claude.json` `cachedUsageUtilization` and `oauthAccount` profile first (prettified plan labels including `Claude Pro` / `Claude Max 5x` / `Claude Max 20x`), probes `claude` CLI `get_usage` without Keychain prompts or token spend (screen-lock guarded, timeout/reaping, `.unsupported` circuit breaker, and shared `429` cooldown gate/short-circuit), and falls back to OAuth HTTP with `Retry-After`/exponential backoff. Fixes `extra_usage`/`spend` minor-unit scaling and performs a one-time Claude ledger baseline rebase (`balanceUnitVersion = 2`) on upgrade.
-- **Multi-Machine AI Usage Sync over SSH**: Hub pull over system `/usr/bin/ssh` for Linux machines (piped collector with per-file incremental scan cache and SSH `ControlMaster` connection reuse) and opt-in peer Macs, with per-device trend switching in the large widget, privacy-safe diagnostics (`os.Logger`), and updated Claude model pricing.
-- **Widget & Notch Polish**: Large desktop widget histogram (`BarMark`) trend chart, DST-safe UTC hour keys with legacy-compatible upgrade labels, and immediate AI usage ring flight on notch expand without transient chasing.
-- **Performance, Stability & CI**: Cut music playback CPU from ~40% to <1% (closed) / ~2% (open) via CA keyframe rim animation, publish-on-change lyrics, and open-only slider ticks; hardened log parsing with streaming line reads, saturating arithmetic, and lossy UTF-8 decoding; added Python collector tests to CI (`cicd.yml`).
+
+- Store the ad-hoc daily usage ledger under `~/Library/Application Support/powerNotch`, read the previous Application Support ledger when applicable, and log save failures.
+- Refresh WidgetKit extension registration and attempt to stop stale extension processes after updates. Stable and RC Homebrew casks attempt cleanup after removing quarantine.
+- Sync the Xcode project version metadata with v0.2.0.
 
 ## Verification
-- `swift test -j 2`: 524 tests in 73 suites (`AIUsageCoreTests`) + 31 tests in 3 suites (`MediaCoreTests`) passed.
-- `swift build -c release -j 2`: Build complete.
-- `python3 -m unittest discover -s scripts/tests -v`: 55 tests passed.
-- `python3 -m unittest discover -s .github/scripts/tests -v`: 59 tests passed.
-- `xcodebuild -project powerNotch.xcodeproj -scheme powerNotch -configuration Release -jobs 2 build`: `** BUILD SUCCEEDED **`.]]></description>
-            <enclosure url="https://github.com/Shaun-Z/power.notch/releases/download/v0.2.0/powerNotch.dmg" length="13828122" type="application/octet-stream" sparkle:edSignature="0ZQ4t/Cb3/Zzy8IzYA7Dxd+FnI14MLguXcxCoKvMSwLWSfL+h7d39hhoSRVQkCcdu+oDsKWVEiwJWRTOS6obCQ=="/>
+
+- SwiftPM: 574 tests passed.
+- Release workflow smoke tests: 37 passed.
+- `git diff --cached --check` passed before the commit.
+
+## Review notes
+
+- A macOS process probe reproduced a remaining Sparkle edge case: after the old app bundle is removed, `proc_pidpath` can return `ENOENT` while the previous widget process is still alive, causing cleanup to skip it.
+- App-side process matching and the cask's `pkill -x` can affect a healthy widget from another installation. Live WidgetKit and Homebrew upgrades were not exercised.
+- Migration from the previous Application Support ledger is skipped if a team-prefixed App Group lookup fails. Ad-hoc builds do not take this path.]]></description>
+            <enclosure url="https://github.com/Shaun-Z/power.notch/releases/download/v0.2.1/powerNotch.dmg" length="13854074" type="application/octet-stream" sparkle:edSignature="Tf0QVenazSaIuzXdXV937JhmvjW9q4aIDzU/QscHgH5U7xprgaWXnsw/vXSfV05411yLwIbGF7yG44Obx4n1Bw=="/>
         </item>
     </channel>
 </rss>
