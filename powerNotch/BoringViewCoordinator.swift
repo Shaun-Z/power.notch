@@ -8,6 +8,7 @@
 import AppKit
 import Combine
 import Defaults
+import Security
 import SwiftUI
 
 enum SneakContentType {
@@ -46,6 +47,38 @@ struct ExpandedItem {
     var browser: BrowserType = .chromium
 }
 
+struct HUDAuthorizedBuild: Codable, Equatable, Defaults.Serializable {
+    let path: String
+    let codeHash: Data
+
+    func replaces(_ previous: Self) -> Bool {
+        path == previous.path && codeHash != previous.codeHash
+    }
+
+    static func installedAdHocBuild() -> Self? {
+#if DEBUG
+        return nil
+#else
+        let bundle = Bundle.main
+        guard bundle.bundleIdentifier == "com.powernotch.app" else { return nil }
+        let url = bundle.bundleURL.resolvingSymlinksInPath()
+        // A translocated launch does not represent an in-place update.
+        guard !url.pathComponents.contains("AppTranslocation") else { return nil }
+
+        var code: SecStaticCode?
+        var signingInfo: CFDictionary?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess,
+              let code,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &signingInfo) == errSecSuccess,
+              let info = signingInfo as? [String: Any],
+              info[kSecCodeInfoCertificates as String] == nil,
+              let hash = info[kSecCodeInfoUnique as String] as? Data,
+              !hash.isEmpty else { return nil }
+        return Self(path: url.path, codeHash: hash)
+#endif
+    }
+}
+
 @MainActor
 class BoringViewCoordinator: ObservableObject {
     @Published var isScreenLocked = (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
@@ -55,7 +88,10 @@ class BoringViewCoordinator: ObservableObject {
     @Published var helloAnimationRunning: Bool = false
     private var sneakPeekDispatch: DispatchWorkItem?
     private var expandingViewDispatch: DispatchWorkItem?
-    private var hudEnableTask: Task<Void, Never>?
+    @Published private(set) var hudAccessibilityAuthorized = false
+    @Published private(set) var hudAuthorizationResetInProgress = false
+    private let hudBuild = HUDAuthorizedBuild.installedAdHocBuild()
+    private var hudAuthorizationInitialized = false
 
     @AppStorage("firstLaunch") var firstLaunch: Bool = true
     @AppStorage("showWhatsNew") var showWhatsNew: Bool = true
@@ -91,56 +127,78 @@ class BoringViewCoordinator: ObservableObject {
 
     private init() {
         selectedScreenUUID = NSScreen.main?.displayUUID ?? ""
-        // Observe changes to accessibility authorization and react accordingly
         accessibilityObserver = NotificationCenter.default.addObserver(
             forName: Notification.Name.accessibilityAuthorizationChanged,
             object: nil,
             queue: .main
-        ) { _ in
+        ) { [weak self] notification in
+            guard let granted = notification.userInfo?["granted"] as? Bool else { return }
             Task { @MainActor in
-                if Defaults[.hudReplacement] {
-                    await MediaKeyInterceptor.shared.start(promptIfNeeded: false)
-                }
+                self?.applyHUDAuthorization(granted)
             }
         }
 
-        // Observe changes to hudReplacement
-        hudReplacementCancellable = Defaults.publisher(.hudReplacement)
-            .sink { [weak self] change in
+        hudReplacementCancellable = Defaults.publisher(.hudReplacement, options: [])
+            .sink { [weak self] _ in
                 Task { @MainActor in
-                    guard let self = self else { return }
-
-                    self.hudEnableTask?.cancel()
-                    self.hudEnableTask = nil
-
-                    if change.newValue {
-                        self.hudEnableTask = Task { @MainActor in
-                            let granted = await XPCHelperClient.shared.ensureAccessibilityAuthorization(promptIfNeeded: true)
-                            if Task.isCancelled { return }
-
-                            if granted {
-                                await MediaKeyInterceptor.shared.start()
-                            } else {
-                                Defaults[.hudReplacement] = false
-                            }
-                        }
-                    } else {
-                        MediaKeyInterceptor.shared.stop()
-                    }
+                    guard let self, self.hudAuthorizationInitialized else { return }
+                    self.updateHUDAuthorizationMonitoring()
+                    await self.refreshHUDAuthorization()
                 }
             }
 
         Task { @MainActor in
             helloAnimationRunning = firstLaunch
+            await initializeHUDAuthorization()
+        }
+    }
 
-            if Defaults[.hudReplacement] {
-                let authorized = await XPCHelperClient.shared.isAccessibilityAuthorized()
-                if !authorized {
-                    Defaults[.hudReplacement] = false
-                } else {
-                    await MediaKeyInterceptor.shared.start(promptIfNeeded: false)
-                }
+    private func initializeHUDAuthorization() async {
+        let granted = await XPCHelperClient.shared.isAccessibilityAuthorized()
+        // Consume the previous grant before launching tccutil, including when it fails.
+        if let hudBuild, !granted {
+            let previous = Defaults[.hudLastAuthorizedBuild]
+            Defaults[.hudLastAuthorizedBuild] = nil
+            if Defaults[.hudReplacement], let previous, hudBuild.replaces(previous) {
+                hudAuthorizationResetInProgress = true
+                await XPCHelperClient.shared.resetStaleHUDAuthorization()
+                hudAuthorizationResetInProgress = false
             }
+        }
+        hudAuthorizationInitialized = true
+        updateHUDAuthorizationMonitoring()
+        await refreshHUDAuthorization()
+    }
+
+    func refreshHUDAuthorization() async {
+        applyHUDAuthorization(await XPCHelperClient.shared.isAccessibilityAuthorized())
+    }
+
+    private func updateHUDAuthorizationMonitoring() {
+        if Defaults[.hudReplacement] {
+            XPCHelperClient.shared.startMonitoringAccessibilityAuthorization()
+        } else {
+            XPCHelperClient.shared.stopMonitoringAccessibilityAuthorization()
+        }
+    }
+
+    private func applyHUDAuthorization(_ granted: Bool) {
+        if hudAccessibilityAuthorized != granted { hudAccessibilityAuthorized = granted }
+        guard hudAuthorizationInitialized else { return }
+
+        let enabled = Defaults[.hudReplacement]
+        if let hudBuild {
+            let authorizedBuild = enabled && granted ? hudBuild : nil
+            if Defaults[.hudLastAuthorizedBuild] != authorizedBuild {
+                Defaults[.hudLastAuthorizedBuild] = authorizedBuild
+            }
+        }
+        guard enabled && granted else {
+            MediaKeyInterceptor.shared.stop()
+            return
+        }
+        Task { @MainActor in
+            await MediaKeyInterceptor.shared.start()
         }
     }
     

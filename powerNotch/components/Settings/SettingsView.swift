@@ -440,7 +440,6 @@ struct HUD: View {
     @Default(.optionKeyAction) var optionKeyAction
     @Default(.hudReplacement) var hudReplacement
     @ObservedObject var coordinator = BoringViewCoordinator.shared
-    @State private var accessibilityAuthorized = false
     
     var body: some View {
         Form {
@@ -459,20 +458,31 @@ struct HUD: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.large)
-                    .disabled(!accessibilityAuthorized)
+                    .disabled(coordinator.hudAuthorizationResetInProgress)
                 }
                 
-                if !accessibilityAuthorized {
+                if coordinator.hudAuthorizationResetInProgress {
+                    ProgressView("Clearing previous Accessibility authorization…")
+                } else if !coordinator.hudAccessibilityAuthorized {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Accessibility access is required to replace the system HUD.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
 
-                        HStack(spacing: 12) {
-                            Button("Request Accessibility") {
-                                XPCHelperClient.shared.requestAccessibilityAuthorization()
+                        Button("Request Accessibility") {
+                            Task { @MainActor in
+                                let granted = await XPCHelperClient.shared.ensureAccessibilityAuthorization(promptIfNeeded: true)
+                                if !granted, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                                    NSWorkspace.shared.open(url)
+                                }
                             }
-                            .buttonStyle(.borderedProminent)
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        if hudReplacement {
+                            Text("If powerNotch is already enabled in Accessibility settings, remove the old entry and add powerNotch again.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                         }
                     }
                     .padding(.top, 6)
@@ -546,17 +556,11 @@ struct HUD: View {
         .accentColor(.effectiveAccent)
         .navigationTitle("HUDs")
         .task {
-            accessibilityAuthorized = await XPCHelperClient.shared.isAccessibilityAuthorized()
+            await coordinator.refreshHUDAuthorization()
         }
-        .onAppear {
-            XPCHelperClient.shared.startMonitoringAccessibilityAuthorization()
-        }
-        .onDisappear {
-            XPCHelperClient.shared.stopMonitoringAccessibilityAuthorization()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .accessibilityAuthorizationChanged)) { notification in
-            if let granted = notification.userInfo?["granted"] as? Bool {
-                accessibilityAuthorized = granted
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task {
+                await coordinator.refreshHUDAuthorization()
             }
         }
     }

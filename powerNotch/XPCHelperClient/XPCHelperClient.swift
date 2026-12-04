@@ -108,6 +108,15 @@ final class XPCHelperClient: NSObject {
         Task { _ = await ensureAccessibilityAuthorization(promptIfNeeded: true) }
     }
 
+    nonisolated func resetStaleHUDAuthorization() async {
+        guard !AXIsProcessTrusted() else { return }
+        _ = try? await SubprocessTimeoutRunner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/tccutil"),
+            arguments: ["reset", "Accessibility", "com.powernotch.app"],
+            timeout: .seconds(5)
+        )
+    }
+
     nonisolated func isAccessibilityAuthorized() async -> Bool {
         let result = AXIsProcessTrusted()
         await notifyAuthorizationChange(result)

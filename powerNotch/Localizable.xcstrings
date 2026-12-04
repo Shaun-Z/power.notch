@@ -5179,6 +5179,22 @@
         }
       }
     },
+    "Clearing previous Accessibility authorization…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在清除旧的辅助功能授权…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在清除舊的輔助使用授權…"
+          }
+        }
+      }
+    },
     "Close" : {
       "localizations" : {
         "ar" : {
@@ -11600,6 +11616,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "HUD"
+          }
+        }
+      }
+    },
+    "If powerNotch is already enabled in Accessibility settings, remove the old entry and add powerNotch again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果辅助功能设置中已启用 powerNotch，请移除旧条目，再重新添加 powerNotch。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果 powerNotch 已在輔助使用設定中啟用，請移除舊項目，再重新加入 powerNotch。"
           }
         }
       }
