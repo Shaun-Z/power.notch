@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 import subprocess
 import sys
@@ -113,7 +114,7 @@ class PowerNotchUsageSyncStdoutTests(unittest.TestCase):
             transcript = home / ".claude" / "projects" / "demo" / "session.jsonl"
             transcript.write_text(
                 json.dumps({
-                    "timestamp": "2026-11-30T10:00:00Z",
+                    "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     "requestId": "req_1",
                     "message": {
                         "id": "msg_1",
