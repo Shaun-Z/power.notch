@@ -3,30 +3,25 @@
     <channel>
         <title>powerNotch</title>
         <item>
-            <title>0.2.1</title>
-            <pubDate>Fri, 04 Dec 2026 03:51:10 +0000</pubDate>
+            <title>0.2.2</title>
+            <pubDate>Fri, 04 Dec 2026 08:28:29 +0000</pubDate>
             <link>https://github.com/Shaun-Z/power.notch/releases</link>
-            <sparkle:version>278</sparkle:version>
-            <sparkle:shortVersionString>0.2.1</sparkle:shortVersionString>
+            <sparkle:version>279</sparkle:version>
+            <sparkle:shortVersionString>0.2.2</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
             <description><![CDATA[## Summary
 
-- Store the ad-hoc daily usage ledger under `~/Library/Application Support/powerNotch`, read the previous Application Support ledger when applicable, and log save failures.
-- Refresh WidgetKit extension registration and attempt to stop stale extension processes after updates. Stable and RC Homebrew casks attempt cleanup after removing quarantine.
-- Sync the Xcode project version metadata with v0.2.0.
+- Preserve the HUD replacement preference when macOS reports that Accessibility authorization has expired.
+- On startup, attempt one app-scoped reset when a new ad-hoc build at the same installation path has lost a previously observed grant.
+- Keep reauthorization manual, and resume the custom HUD when macOS reports that access has returned. Show how to remove the old entry manually if it remains.
+- Sync the Xcode project version metadata with v0.2.1.
 
 ## Verification
 
-- SwiftPM: 574 tests passed.
-- Release workflow smoke tests: 37 passed.
-- `git diff --cached --check` passed before the commit.
-
-## Review notes
-
-- A macOS process probe reproduced a remaining Sparkle edge case: after the old app bundle is removed, `proc_pidpath` can return `ENOENT` while the previous widget process is still alive, causing cleanup to skip it.
-- App-side process matching and the cask's `pkill -x` can affect a healthy widget from another installation. Live WidgetKit and Homebrew upgrades were not exercised.
-- Migration from the previous Application Support ledger is skipped if a team-prefixed App Group lookup fails. Ad-hoc builds do not take this path.]]></description>
-            <enclosure url="https://github.com/Shaun-Z/power.notch/releases/download/v0.2.1/powerNotch.dmg" length="13854074" type="application/octet-stream" sparkle:edSignature="Tf0QVenazSaIuzXdXV937JhmvjW9q4aIDzU/QscHgH5U7xprgaWXnsw/vXSfV05411yLwIbGF7yG44Obx4n1Bw=="/>
+- Xcode Debug build and `git diff --check` passed.
+- A registered, isolated ad-hoc macOS app successfully reset its own Accessibility record with `tccutil`. The installed powerNotch authorization was not changed by the probe.
+- The first version with this change must observe an authorized HUD session before a later update can trigger cleanup. A full two-build upgrade and reauthorization is still pending.]]></description>
+            <enclosure url="https://github.com/Shaun-Z/power.notch/releases/download/v0.2.2/powerNotch.dmg" length="13864182" type="application/octet-stream" sparkle:edSignature="5DWIpIwhCUTddenpslyQkiGiaxmMI4I/KzJ54+esAqiG57PgUPEsb2aAoRJl/8gUi1M+oIYlX1PBtMiJv8CGDg=="/>
         </item>
     </channel>
 </rss>
