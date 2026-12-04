@@ -429,6 +429,14 @@ class WorkflowSmokeTests(unittest.TestCase):
         self.assertIn("must_succeed: false", self.release)
         self.assertIn("postflight_steps do", self.release)
 
+    def test_homebrew_casks_evict_widgets_after_clearing_quarantine(self) -> None:
+        postflight = self.release.split("postflight_steps do", 1)[1].split("\n            end", 1)[0]
+        self.assertLess(postflight.index('run "/usr/bin/xattr",'), postflight.index('run "/usr/bin/pkill",'))
+        self.assertRegex(
+            postflight,
+            r'run "/usr/bin/pkill",\s+args: \["-x", "PowerNotchWidgetsExtension"\],\s+must_succeed: false',
+        )
+
     def test_stable_and_beta_workflows_are_unchanged(self) -> None:
         # Stable/beta live in release.yml; pin the load-bearing invariants the
         # nightly changes must not disturb.

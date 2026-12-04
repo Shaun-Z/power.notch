@@ -285,6 +285,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !isRunningForXcodePreviews else { return }
+        Task.detached(priority: .utility) {
+            AIUsageWidgetExtensionLifecycle.reconcileBeforeReload()
+        }
         _ = quickShareService
         isScreenLocked = coordinator.isScreenLocked
 

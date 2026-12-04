@@ -6,12 +6,154 @@
 //
 
 import AppKit
+import CoreServices
+import Darwin
 import Defaults
 import Foundation
+import os
 import SwiftUI
 import WidgetKit
 
 typealias AIUsageWidgetBridgeConstants = AIUsageWidgetSharedConstants
+
+final class AIUsageWidgetExtensionLifecycle: @unchecked Sendable {
+    private typealias Policy = AIUsageWidgetStaleExtensionPolicy
+    private static let shared = AIUsageWidgetExtensionLifecycle()
+    private static let logger = Logger(subsystem: "com.powernotch.app", category: "widget-lifecycle")
+
+    // Both the registration record and the retry deadline are accessed under this lock.
+    private let lock = NSLock()
+    private var registeredBinary: (dev: Int32, ino: UInt64)?
+    private var followUpDeadline: ContinuousClock.Instant?
+
+    /// Call off the main thread. If an extension is evicted, give its job time to exit before retrying.
+    static func reconcileBeforeReload() {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1",
+              environment["XCODE_RUNNING_FOR_PLAYGROUNDS"] != "1",
+              let appex = Bundle.main.builtInPlugInsURL?.appendingPathComponent("PowerNotchWidgetsExtension.appex")
+        else { return }
+
+        let evicted = shared.lock.withLock { shared.reconcile(appex: appex) }
+        if evicted { shared.scheduleFollowUp() }
+    }
+
+    private func reconcile(appex: URL) -> Bool {
+        let path = appex.appendingPathComponent("Contents/MacOS/PowerNotchWidgetsExtension").path
+        var info = stat()
+        guard stat(path, &info) == 0 else { return false }
+        let expected = Policy.ExpectedBinary(
+            expectedPath: path, expectedDev: info.st_dev, expectedIno: info.st_ino,
+            diskChangedAt: max(Self.timestamp(info.st_mtimespec), Self.timestamp(info.st_ctimespec))
+        )
+
+        if registeredBinary?.dev != expected.expectedDev || registeredBinary?.ino != expected.expectedIno {
+            let appStatus = LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
+            let extensionStatus = LSRegisterURL(appex as CFURL, true)
+            if appStatus == noErr, extensionStatus == noErr {
+                registeredBinary = (expected.expectedDev, expected.expectedIno)
+            }
+            Self.logger.info("Registered widget with LaunchServices (app status: \(appStatus, privacy: .public), extension status: \(extensionStatus, privacy: .public)).")
+        }
+
+        let uid = getuid()
+        let selfPID = getpid()
+        let candidates = Self.processIDs().compactMap { pid -> Policy.Candidate? in
+            guard pid > 0, pid != selfPID else { return nil }
+            return Self.candidate(pid: pid, uid: uid)
+        }
+        let stale = Policy.stalePIDs(expected: expected, candidates: candidates, currentPID: selfPID, currentUID: uid)
+        var evicted = false
+        for pid in stale {
+            // Recheck identity before signaling since a PID can have been reused since enumeration.
+            guard let original = candidates.first(where: { $0.pid == pid }),
+                  let current = Self.candidate(pid: pid, uid: uid),
+                  current.startedAt == original.startedAt,
+                  current.executablePath == original.executablePath,
+                  !Policy.stalePIDs(expected: expected, candidates: [current], currentPID: selfPID, currentUID: uid).isEmpty
+            else { continue }
+            if kill(pid, SIGTERM) == 0 {
+                evicted = true
+                Self.logger.info("Evicted stale widget process \(pid, privacy: .public).")
+            }
+        }
+        return evicted
+    }
+
+    private static func processIDs() -> [Int32] {
+        let count = proc_listallpids(nil, 0)
+        guard count > 0 else { return [] }
+        var pids = [Int32](repeating: 0, count: Int(count) + 64)
+        while true {
+            let read = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
+            guard read > 0 else { return [] }
+            if read < pids.count { return Array(pids.prefix(Int(read))) }
+            pids.append(contentsOf: repeatElement(0, count: pids.count))
+        }
+    }
+
+    private static func candidate(pid: Int32, uid: UInt32) -> Policy.Candidate? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_uid == uid else { return nil }
+        // PROC_PIDPATHINFO_MAXSIZE is a C macro that Swift does not import.
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0,
+              let path = buffer.withUnsafeBufferPointer({ $0.baseAddress.flatMap { String(validatingCString: $0) } }),
+              path.hasSuffix(Policy.executableSuffix) else { return nil }
+
+        let mapped = mappedBinary(pid: pid)
+        let startedAt = info.pbi_start_tvsec > 0
+            ? TimeInterval(info.pbi_start_tvsec) + TimeInterval(info.pbi_start_tvusec) / 1_000_000 : nil
+        return Policy.Candidate(
+            pid: pid, uid: info.pbi_uid, executablePath: path,
+            mappedDev: mapped?.dev, mappedIno: mapped?.ino, startedAt: startedAt
+        )
+    }
+
+    private static func mappedBinary(pid: Int32) -> (dev: Int32, ino: UInt64)? {
+        var address: UInt64 = 0
+        var region = proc_regionwithpathinfo()
+        let size = Int32(MemoryLayout<proc_regionwithpathinfo>.size)
+        for _ in 0..<16 {
+            guard proc_pidinfo(pid, PROC_PIDREGIONPATHINFO, address, &region, size) == size else { return nil }
+            let vnode = region.prp_vip.vip_vi.vi_stat
+            if vnode.vst_ino != 0 { return (Int32(bitPattern: vnode.vst_dev), vnode.vst_ino) }
+            let (nextAddress, overflow) = region.prp_prinfo.pri_address.addingReportingOverflow(region.prp_prinfo.pri_size)
+            guard !overflow, nextAddress > address else { return nil }
+            address = nextAddress
+        }
+        return nil
+    }
+
+    private static func timestamp(_ value: timespec) -> TimeInterval {
+        TimeInterval(value.tv_sec) + TimeInterval(value.tv_nsec) / 1_000_000_000
+    }
+
+    private func scheduleFollowUp() {
+        let clock = ContinuousClock()
+        let startTask = lock.withLock {
+            let wasPending = followUpDeadline != nil
+            followUpDeadline = clock.now.advanced(by: .milliseconds(250))
+            return !wasPending
+        }
+        guard startTask else { return }
+        Task.detached(priority: .utility) { [self] in
+            while let deadline = lock.withLock({ followUpDeadline }) {
+                try? await clock.sleep(until: deadline)
+                let shouldReload = lock.withLock {
+                    guard followUpDeadline == deadline else { return false }
+                    followUpDeadline = nil
+                    return true
+                }
+                if shouldReload {
+                    WidgetCenter.shared.reloadTimelines(ofKind: AIUsageWidgetBridgeConstants.widgetKind)
+                    return
+                }
+            }
+        }
+    }
+}
 
 enum AIUsageWidgetSync {
     private static func containerFileURL() -> URL? {
@@ -136,7 +278,7 @@ enum AIUsageWidgetSync {
         )
 
         guard let fileURL = containerFileURL() else {
-            WidgetCenter.shared.reloadTimelines(ofKind: AIUsageWidgetBridgeConstants.widgetKind)
+            reloadTimelines()
             return
         }
 
@@ -154,7 +296,14 @@ enum AIUsageWidgetSync {
             // Non-fatal: widget will keep last good snapshot if container write fails
         }
 
-        WidgetCenter.shared.reloadTimelines(ofKind: AIUsageWidgetBridgeConstants.widgetKind)
+        reloadTimelines()
+    }
+
+    private static func reloadTimelines() {
+        Task.detached(priority: .utility) {
+            AIUsageWidgetExtensionLifecycle.reconcileBeforeReload()
+            WidgetCenter.shared.reloadTimelines(ofKind: AIUsageWidgetBridgeConstants.widgetKind)
+        }
     }
 
     private static func rgbComponents(for color: SwiftUI.Color) -> (r: Double, g: Double, b: Double) {

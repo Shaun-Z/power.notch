@@ -626,6 +626,9 @@ jobs:
               run "/usr/bin/xattr",
                   args: ["-dr", "com.apple.quarantine", "{{appdir}}/powerNotch.app"],
                   must_succeed: false
+              run "/usr/bin/pkill",
+                  args: ["-x", "PowerNotchWidgetsExtension"],
+                  must_succeed: false
             end
 
             uninstall quit: "com.powernotch.app"
