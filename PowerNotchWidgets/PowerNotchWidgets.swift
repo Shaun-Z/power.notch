@@ -21,35 +21,33 @@ struct AIUsageWidgetEntry: TimelineEntry {
     let date: Date
     let payload: AIUsageWidgetPayload?
     let isPlaceholder: Bool
+    let pinnedProviderID: String?
 }
 
-struct AIUsageTimelineProvider: TimelineProvider {
+struct AIUsageTimelineProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> AIUsageWidgetEntry {
-        AIUsageWidgetEntry(
-            date: Date(),
-            payload: AIUsageWidgetPayload.sample,
-            isPlaceholder: true
-        )
+        AIUsageWidgetEntry(date: Date(), payload: AIUsageWidgetPayload.sample, isPlaceholder: true, pinnedProviderID: nil)
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (AIUsageWidgetEntry) -> Void) {
-        let payload = AIUsageWidgetStore.loadPayload() ?? (context.isPreview ? AIUsageWidgetPayload.sample : nil)
-        completion(
-            AIUsageWidgetEntry(
-                date: Date(),
-                payload: payload,
-                isPlaceholder: context.isPreview && AIUsageWidgetStore.loadPayload() == nil
-            )
-        )
-    }
-
-    func getTimeline(in context: Context, completion: @escaping (Timeline<AIUsageWidgetEntry>) -> Void) {
-        let now = Date()
+    func snapshot(for configuration: AIUsageWidgetConfigurationIntent, in context: Context) async -> AIUsageWidgetEntry {
         let payload = AIUsageWidgetStore.loadPayload()
-        let entry = AIUsageWidgetEntry(date: now, payload: payload, isPlaceholder: false)
+        return AIUsageWidgetEntry(
+            date: Date(),
+            payload: payload ?? (context.isPreview ? AIUsageWidgetPayload.sample : nil),
+            isPlaceholder: context.isPreview && payload == nil,
+            pinnedProviderID: configuration.provider?.id
+        )
+    }
+
+    func timeline(for configuration: AIUsageWidgetConfigurationIntent, in context: Context) async -> Timeline<AIUsageWidgetEntry> {
+        let now = Date()
+        let entry = AIUsageWidgetEntry(
+            date: now, payload: AIUsageWidgetStore.loadPayload(), isPlaceholder: false,
+            pinnedProviderID: configuration.provider?.id
+        )
         // Refresh periodically so relative reset countdowns ("2h 14m") stay accurate on the desktop.
         let nextUpdate = Calendar.current.date(byAdding: .minute, value: 5, to: now) ?? now.addingTimeInterval(300)
-        completion(Timeline(entries: [entry], policy: .after(nextUpdate)))
+        return Timeline(entries: [entry], policy: .after(nextUpdate))
     }
 }
 
@@ -59,7 +57,7 @@ struct PowerNotchAIUsageWidget: Widget {
     let kind: String = AIUsageWidgetConstants.widgetKind
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: AIUsageTimelineProvider()) { entry in
+        AppIntentConfiguration(kind: kind, intent: AIUsageWidgetConfigurationIntent.self, provider: AIUsageTimelineProvider()) { entry in
             AIUsageWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("AI Usage")
@@ -88,12 +86,13 @@ struct AIUsageWidgetEntryView: View {
     }
 
     var body: some View {
+        let scopeKey = AIUsageWidgetPageSelection.writeScope(familyKey: familyKey, pinnedProviderID: entry.pinnedProviderID)
         let providers = entry.payload?.providers ?? []
-        let resolved = AIUsageWidgetStore.resolvePage(in: providers, familyKey: familyKey)
+        let resolved = AIUsageWidgetStore.resolvePage(in: providers, scopeKey: scopeKey)
         let showRemaining = entry.payload?.showRemainingPercent ?? true
         let updatedAt = resolved?.page.updatedAt ?? entry.payload?.updatedAt
-        let selectedChartMetric = AIUsageWidgetStore.selectedChartMetric()
-        let selectedChartRange = AIUsageWidgetStore.selectedChartRange()
+        let selectedChartMetric = AIUsageWidgetStore.selectedChartMetric(scopeKey: scopeKey)
+        let selectedChartRange = AIUsageWidgetStore.selectedChartRange(scopeKey: scopeKey)
 
         Group {
             if let resolved {
@@ -104,7 +103,7 @@ struct AIUsageWidgetEntryView: View {
                         allProviders: providers,
                         pageIndex: resolved.index,
                         totalPages: resolved.total,
-                        familyKey: familyKey,
+                        scopeKey: scopeKey,
                         showRemaining: showRemaining,
                         referenceDate: entry.date
                     )
@@ -114,11 +113,11 @@ struct AIUsageWidgetEntryView: View {
                         allProviders: providers,
                         pageIndex: resolved.index,
                         totalPages: resolved.total,
-                        familyKey: familyKey,
+                        scopeKey: scopeKey,
                         showRemaining: showRemaining,
                         selectedChartMetric: selectedChartMetric,
                         selectedChartRange: selectedChartRange,
-                        selectedChartDeviceID: AIUsageWidgetStore.selectedChartDeviceID(),
+                        selectedChartDeviceID: AIUsageWidgetStore.selectedChartDeviceID(scopeKey: scopeKey),
                         updatedAt: updatedAt,
                         referenceDate: entry.date
                     )
@@ -128,7 +127,7 @@ struct AIUsageWidgetEntryView: View {
                         allProviders: providers,
                         pageIndex: resolved.index,
                         totalPages: resolved.total,
-                        familyKey: familyKey,
+                        scopeKey: scopeKey,
                         showRemaining: showRemaining,
                         updatedAt: updatedAt,
                         referenceDate: entry.date
@@ -186,7 +185,7 @@ private struct SmallProviderPageView: View {
     let allProviders: [AIUsageWidgetProviderPage]
     let pageIndex: Int
     let totalPages: Int
-    let familyKey: String
+    let scopeKey: String
     let showRemaining: Bool
     let referenceDate: Date
 
@@ -206,7 +205,7 @@ private struct SmallProviderPageView: View {
 
                 if totalPages > 1 {
                     HStack(spacing: 3) {
-                        Button(intent: AIUsageWidgetTurnPageIntent(step: -1, familyKey: familyKey)) {
+                        Button(intent: AIUsageWidgetTurnPageIntent(step: -1, scopeKey: scopeKey)) {
                             Image(systemName: "chevron.left")
                                 .font(.system(size: 8.5, weight: .bold))
                                 .foregroundStyle(.secondary)
@@ -215,7 +214,7 @@ private struct SmallProviderPageView: View {
                         }
                         .buttonStyle(.plain)
 
-                        Button(intent: AIUsageWidgetTurnPageIntent(step: 1, familyKey: familyKey)) {
+                        Button(intent: AIUsageWidgetTurnPageIntent(step: 1, scopeKey: scopeKey)) {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 8.5, weight: .bold))
                                 .foregroundStyle(.secondary)
@@ -324,7 +323,7 @@ private struct SmallProviderPageView: View {
                     providers: allProviders,
                     activeIndex: pageIndex,
                     activeColor: page.accentColor,
-                    familyKey: familyKey,
+                    scopeKey: scopeKey,
                     interactive: false
                 )
             }
@@ -378,7 +377,7 @@ private struct MediumProviderPageView: View {
     let allProviders: [AIUsageWidgetProviderPage]
     let pageIndex: Int
     let totalPages: Int
-    let familyKey: String
+    let scopeKey: String
     let showRemaining: Bool
     let updatedAt: Date?
     let referenceDate: Date
@@ -421,7 +420,7 @@ private struct MediumProviderPageView: View {
                     PaginationControlPill(
                         pageIndex: pageIndex,
                         totalPages: totalPages,
-                        familyKey: familyKey
+                        scopeKey: scopeKey
                     )
                 }
             }
@@ -561,7 +560,7 @@ private struct MediumProviderPageView: View {
                         providers: allProviders,
                         activeIndex: pageIndex,
                         activeColor: page.accentColor,
-                        familyKey: familyKey,
+                        scopeKey: scopeKey,
                         interactive: true
                     )
                 } else if let acct = page.accountLabel, !acct.isEmpty {
@@ -599,7 +598,7 @@ private struct LargeProviderPageView: View {
     let allProviders: [AIUsageWidgetProviderPage]
     let pageIndex: Int
     let totalPages: Int
-    let familyKey: String
+    let scopeKey: String
     let showRemaining: Bool
     let selectedChartMetric: AIUsageChartMetric
     let selectedChartRange: AIUsageChartRange
@@ -660,7 +659,7 @@ private struct LargeProviderPageView: View {
                     PaginationControlPill(
                         pageIndex: pageIndex,
                         totalPages: totalPages,
-                        familyKey: familyKey
+                        scopeKey: scopeKey
                     )
                 }
             }
@@ -673,7 +672,8 @@ private struct LargeProviderPageView: View {
                 page: page,
                 selectedMetric: selectedChartMetric,
                 selectedRange: selectedChartRange,
-                selectedDeviceID: selectedChartDeviceID
+                selectedDeviceID: selectedChartDeviceID,
+                scopeKey: scopeKey
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .layoutPriority(1)
@@ -683,7 +683,7 @@ private struct LargeProviderPageView: View {
                 LargeProviderSwitcherBar(
                     providers: allProviders,
                     activeID: page.id,
-                    familyKey: familyKey
+                    scopeKey: scopeKey
                 )
             }
         }
@@ -978,6 +978,7 @@ private struct LargeTrendCard: View {
     let selectedMetric: AIUsageChartMetric
     let selectedRange: AIUsageChartRange
     let selectedDeviceID: String?
+    let scopeKey: String
 
     private var deviceHistories: [AIUsageWidgetDeviceHistory] { page.deviceHistories ?? [] }
 
@@ -1175,7 +1176,7 @@ private struct LargeTrendCard: View {
     private var devicePill: some View {
         let label = selectedDevice.map { $0.isLocal ? "This Mac" : $0.displayName } ?? "All devices"
         let nextID = AIUsageWidgetDeviceSelection.nextDeviceID(after: selectedDevice?.deviceID, in: deviceHistories)
-        return Button(intent: AIUsageWidgetSelectChartDeviceIntent(deviceID: nextID)) {
+        return Button(intent: AIUsageWidgetSelectChartDeviceIntent(deviceID: nextID, scopeKey: scopeKey)) {
             HStack(spacing: 3) {
                 Text(label)
                     .lineLimit(1)
@@ -1198,7 +1199,7 @@ private struct LargeTrendCard: View {
     @ViewBuilder
     private func rangePill(_ range: AIUsageChartRange) -> some View {
         let isActive = range == selectedRange
-        Button(intent: AIUsageWidgetSelectChartRangeIntent(range: range)) {
+        Button(intent: AIUsageWidgetSelectChartRangeIntent(range: range, scopeKey: scopeKey)) {
             Text(range.shortLabel)
                 .font(.system(size: 8.5, weight: isActive ? .bold : .medium, design: .rounded))
                 .foregroundStyle(isActive ? Color.primary : Color.secondary)
@@ -1223,7 +1224,7 @@ private struct LargeTrendCard: View {
         let tint = metricColor(for: metric)
         let totalText = formattedRangeTotal(for: metric, history: history)
 
-        Button(intent: AIUsageWidgetSelectChartMetricIntent(metric: metric)) {
+        Button(intent: AIUsageWidgetSelectChartMetricIntent(metric: metric, scopeKey: scopeKey)) {
             HStack(spacing: 3) {
                 Circle()
                     .fill(isActive ? tint : tint.opacity(0.55))
@@ -1533,11 +1534,11 @@ private struct ProviderHeaderBadge: View {
 private struct PaginationControlPill: View {
     let pageIndex: Int
     let totalPages: Int
-    let familyKey: String
+    let scopeKey: String
 
     var body: some View {
         HStack(spacing: 2) {
-            Button(intent: AIUsageWidgetTurnPageIntent(step: -1, familyKey: familyKey)) {
+            Button(intent: AIUsageWidgetTurnPageIntent(step: -1, scopeKey: scopeKey)) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.primary.opacity(0.85))
@@ -1552,7 +1553,7 @@ private struct PaginationControlPill: View {
                 .monospacedDigit()
                 .frame(minWidth: 22)
 
-            Button(intent: AIUsageWidgetTurnPageIntent(step: 1, familyKey: familyKey)) {
+            Button(intent: AIUsageWidgetTurnPageIntent(step: 1, scopeKey: scopeKey)) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.primary.opacity(0.85))
@@ -1570,7 +1571,7 @@ private struct PageDotsBar: View {
     let providers: [AIUsageWidgetProviderPage]
     let activeIndex: Int
     let activeColor: Color
-    let familyKey: String
+    let scopeKey: String
     let interactive: Bool
 
     var body: some View {
@@ -1583,7 +1584,7 @@ private struct PageDotsBar: View {
                     .widgetAccentable()
 
                 if interactive {
-                    Button(intent: AIUsageWidgetSelectProviderIntent(providerID: item.id, familyKey: familyKey)) {
+                    Button(intent: AIUsageWidgetSelectProviderIntent(providerID: item.id, scopeKey: scopeKey)) {
                         dot
                             .padding(.vertical, 3)
                             .contentShape(Rectangle())
@@ -1600,14 +1601,14 @@ private struct PageDotsBar: View {
 private struct LargeProviderSwitcherBar: View {
     let providers: [AIUsageWidgetProviderPage]
     let activeID: String
-    let familyKey: String
+    let scopeKey: String
 
     var body: some View {
         let compactMode = providers.count > 4
         HStack(spacing: 5) {
             ForEach(providers.prefix(6)) { item in
                 let isActive = item.id == activeID
-                Button(intent: AIUsageWidgetSelectProviderIntent(providerID: item.id, familyKey: familyKey)) {
+                Button(intent: AIUsageWidgetSelectProviderIntent(providerID: item.id, scopeKey: scopeKey)) {
                     HStack(spacing: 4) {
                         WidgetProviderBrandIcon(
                             iconAssetName: item.iconAssetName,
@@ -2211,7 +2212,7 @@ private struct LargeWidgetInteractivePreview: View {
                     allProviders: selection.all,
                     pageIndex: selection.index,
                     totalPages: selection.all.count,
-                    familyKey: "large",
+                    scopeKey: "large",
                     showRemaining: true,
                     selectedChartMetric: metric,
                     selectedChartRange: range,
@@ -2245,7 +2246,7 @@ private func makeLargePreviewCard(
             allProviders: providers,
             pageIndex: pageIndex,
             totalPages: providers.count,
-            familyKey: "large",
+            scopeKey: "large",
             showRemaining: true,
             selectedChartMetric: metric,
             selectedChartRange: range,
@@ -2294,7 +2295,7 @@ private func makeLargePreviewCard(
                 allProviders: providers,
                 pageIndex: 0,
                 totalPages: providers.count,
-                familyKey: "medium",
+                scopeKey: "medium",
                 showRemaining: true,
                 updatedAt: now,
                 referenceDate: now
@@ -2307,7 +2308,7 @@ private func makeLargePreviewCard(
                 allProviders: providers,
                 pageIndex: 1,
                 totalPages: providers.count,
-                familyKey: "small",
+                scopeKey: "small",
                 showRemaining: true,
                 referenceDate: now
             )
@@ -2424,12 +2425,12 @@ struct PowerNotchWidgetsPreviewGalleryView: View {
         let payload = activePayload
         let providers = payload?.providers ?? []
         let effectiveShowRemaining = dataSource == .live ? (payload?.showRemainingPercent ?? showRemaining) : showRemaining
-        let metric = AIUsageWidgetStore.selectedChartMetric()
-        let range = AIUsageWidgetStore.selectedChartRange()
+        let metric = AIUsageWidgetStore.selectedChartMetric(scopeKey: "large")
+        let range = AIUsageWidgetStore.selectedChartRange(scopeKey: "large")
 
-        let smallResolved = AIUsageWidgetStore.resolvePage(in: providers, familyKey: "small")
-        let mediumResolved = AIUsageWidgetStore.resolvePage(in: providers, familyKey: "medium")
-        let largeResolved = AIUsageWidgetStore.resolvePage(in: providers, familyKey: "large")
+        let smallResolved = AIUsageWidgetStore.resolvePage(in: providers, scopeKey: "small")
+        let mediumResolved = AIUsageWidgetStore.resolvePage(in: providers, scopeKey: "medium")
+        let largeResolved = AIUsageWidgetStore.resolvePage(in: providers, scopeKey: "large")
 
         VStack(spacing: 0) {
             // Toolbar
@@ -2499,7 +2500,7 @@ struct PowerNotchWidgetsPreviewGalleryView: View {
                                         allProviders: providers,
                                         pageIndex: smallResolved.index,
                                         totalPages: smallResolved.total,
-                                        familyKey: "small",
+                                        scopeKey: "small",
                                         showRemaining: effectiveShowRemaining,
                                         referenceDate: referenceDate
                                     )
@@ -2522,7 +2523,7 @@ struct PowerNotchWidgetsPreviewGalleryView: View {
                                         allProviders: providers,
                                         pageIndex: mediumResolved.index,
                                         totalPages: mediumResolved.total,
-                                        familyKey: "medium",
+                                        scopeKey: "medium",
                                         showRemaining: effectiveShowRemaining,
                                         updatedAt: mediumResolved.page.updatedAt ?? payload?.updatedAt,
                                         referenceDate: referenceDate
@@ -2547,11 +2548,11 @@ struct PowerNotchWidgetsPreviewGalleryView: View {
                                     allProviders: providers,
                                     pageIndex: largeResolved.index,
                                     totalPages: largeResolved.total,
-                                    familyKey: "large",
+                                    scopeKey: "large",
                                     showRemaining: effectiveShowRemaining,
                                     selectedChartMetric: metric,
                                     selectedChartRange: range,
-                                    selectedChartDeviceID: AIUsageWidgetStore.selectedChartDeviceID(),
+                                    selectedChartDeviceID: AIUsageWidgetStore.selectedChartDeviceID(scopeKey: "large"),
                                     updatedAt: largeResolved.page.updatedAt ?? payload?.updatedAt,
                                     referenceDate: referenceDate
                                 )

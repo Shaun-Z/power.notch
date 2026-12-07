@@ -37,9 +37,7 @@ extension AIUsageWidgetProviderPage {
 // MARK: - App Group Store & Pagination State
 
 enum AIUsageWidgetStore {
-    private static let chartMetricKey = "aiUsageWidget.large.selectedChartMetric"
-    private static let chartDeviceKey = "aiUsageWidget.large.selectedChartDevice"
-    private static let chartRangeKey = "aiUsageWidget.large.selectedChartRange"
+    private static let statePrefix = "aiUsageWidget."
 
     #if WIDGET_PREVIEW_HOST
     static let previewStoreDidChangeNotification = Notification.Name("AIUsageWidgetPreviewStoreDidChange")
@@ -60,12 +58,9 @@ enum AIUsageWidgetStore {
     }
 
     static func resetPreviewState() {
-        for familyKey in ["small", "medium", "large", "other"] {
-            defaults.removeObject(forKey: pageKey(for: familyKey))
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(statePrefix) {
+            defaults.removeObject(forKey: key)
         }
-        defaults.removeObject(forKey: chartMetricKey)
-        defaults.removeObject(forKey: chartRangeKey)
-        defaults.removeObject(forKey: chartDeviceKey)
         notifyPreviewStoreChanged()
     }
     #endif
@@ -79,8 +74,12 @@ enum AIUsageWidgetStore {
         return UserDefaults(suiteName: AIUsageWidgetConstants.appGroupID) ?? .standard
     }
 
-    private static func pageKey(for familyKey: String) -> String {
-        "aiUsageWidget.selectedProvider.\(familyKey)"
+    private static func pageKey(for scopeKey: String) -> String {
+        "\(statePrefix)selectedProvider.\(scopeKey)"
+    }
+
+    private static func chartKey(_ state: String, scopeKey: String) -> String {
+        "\(statePrefix)\(scopeKey).\(state)"
     }
 
     static func loadDiskPayload() -> AIUsageWidgetPayload? {
@@ -101,54 +100,54 @@ enum AIUsageWidgetStore {
         return loadDiskPayload()
     }
 
-    static func selectedProviderID(for familyKey: String) -> String? {
-        defaults.string(forKey: pageKey(for: familyKey))
+    static func selectedProviderID(for scopeKey: String) -> String? {
+        defaults.string(forKey: pageKey(for: scopeKey))
     }
 
-    static func setSelectedProviderID(_ id: String, for familyKey: String) {
-        defaults.set(id, forKey: pageKey(for: familyKey))
+    static func setSelectedProviderID(_ id: String, for scopeKey: String) {
+        defaults.set(id, forKey: pageKey(for: scopeKey))
         #if WIDGET_PREVIEW_HOST
         notifyPreviewStoreChanged()
         #endif
     }
 
-    static func selectedChartMetric() -> AIUsageChartMetric {
-        guard let raw = defaults.string(forKey: chartMetricKey),
+    static func selectedChartMetric(scopeKey: String) -> AIUsageChartMetric {
+        guard let raw = defaults.string(forKey: chartKey("selectedChartMetric", scopeKey: scopeKey)),
               let metric = AIUsageChartMetric(rawValue: raw)
         else { return .tokens }
         return metric
     }
 
-    static func setSelectedChartMetric(_ metric: AIUsageChartMetric) {
-        defaults.set(metric.rawValue, forKey: chartMetricKey)
+    static func setSelectedChartMetric(_ metric: AIUsageChartMetric, scopeKey: String) {
+        defaults.set(metric.rawValue, forKey: chartKey("selectedChartMetric", scopeKey: scopeKey))
         #if WIDGET_PREVIEW_HOST
         notifyPreviewStoreChanged()
         #endif
     }
 
-    static func selectedChartRange() -> AIUsageChartRange {
-        guard let raw = defaults.string(forKey: chartRangeKey),
+    static func selectedChartRange(scopeKey: String) -> AIUsageChartRange {
+        guard let raw = defaults.string(forKey: chartKey("selectedChartRange", scopeKey: scopeKey)),
               let range = AIUsageChartRange(rawValue: raw)
         else { return .month }
         return range
     }
 
-    static func setSelectedChartRange(_ range: AIUsageChartRange) {
-        defaults.set(range.rawValue, forKey: chartRangeKey)
+    static func setSelectedChartRange(_ range: AIUsageChartRange, scopeKey: String) {
+        defaults.set(range.rawValue, forKey: chartKey("selectedChartRange", scopeKey: scopeKey))
         #if WIDGET_PREVIEW_HOST
         notifyPreviewStoreChanged()
         #endif
     }
 
-    static func selectedChartDeviceID() -> String? {
-        defaults.string(forKey: chartDeviceKey)
+    static func selectedChartDeviceID(scopeKey: String) -> String? {
+        defaults.string(forKey: chartKey("selectedChartDevice", scopeKey: scopeKey))
     }
 
-    static func setSelectedChartDeviceID(_ deviceID: String?) {
+    static func setSelectedChartDeviceID(_ deviceID: String?, scopeKey: String) {
         if let deviceID {
-            defaults.set(deviceID, forKey: chartDeviceKey)
+            defaults.set(deviceID, forKey: chartKey("selectedChartDevice", scopeKey: scopeKey))
         } else {
-            defaults.removeObject(forKey: chartDeviceKey)
+            defaults.removeObject(forKey: chartKey("selectedChartDevice", scopeKey: scopeKey))
         }
         #if WIDGET_PREVIEW_HOST
         notifyPreviewStoreChanged()
@@ -157,31 +156,37 @@ enum AIUsageWidgetStore {
 
     static func resolvePage(
         in providers: [AIUsageWidgetProviderPage],
-        familyKey: String
+        scopeKey: String,
+        advancingBy step: Int = 0
     ) -> (page: AIUsageWidgetProviderPage, index: Int, total: Int)? {
-        guard !providers.isEmpty else { return nil }
-        if let savedID = selectedProviderID(for: familyKey),
-           let idx = providers.firstIndex(where: { $0.id == savedID })
-        {
-            return (providers[idx], idx, providers.count)
-        }
-        return (providers[0], 0, providers.count)
+        let separator = scopeKey.range(of: AIUsageWidgetPageSelection.pinnedScopeSeparator)
+        let family = separator.map { String(scopeKey[..<$0.lowerBound]) } ?? scopeKey
+        let pinnedID = separator.map { String(scopeKey[$0.upperBound...]) }
+        let pinAvailable = pinnedID.map { pin in providers.contains { $0.id == pin } } ?? false
+        let readScopes = AIUsageWidgetPageSelection.readScopes(
+            familyKey: family, pinnedProviderID: pinnedID, pinAvailable: pinAvailable
+        )
+        return AIUsageWidgetPageSelection.stepPage(
+            in: providers,
+            pinnedProviderID: pinnedID,
+            savedProviderID: readScopes.first.flatMap { selectedProviderID(for: $0) },
+            automaticProviderID: readScopes.dropFirst().first.flatMap { selectedProviderID(for: $0) },
+            by: step
+        )
     }
 
-    static func turnPage(step: Int, familyKey: String) {
-        guard let payload = loadPayload(), !payload.providers.isEmpty else { return }
-        let providers = payload.providers
-        let currentIndex = resolvePage(in: providers, familyKey: familyKey)?.index ?? 0
-        let count = providers.count
-        let nextIndex = ((currentIndex + step) % count + count) % count
-        setSelectedProviderID(providers[nextIndex].id, for: familyKey)
+    static func turnPage(step: Int, scopeKey: String) {
+        guard let payload = loadPayload(),
+              let next = resolvePage(in: payload.providers, scopeKey: scopeKey, advancingBy: step)
+        else { return }
+        setSelectedProviderID(next.page.id, for: scopeKey)
     }
 
-    static func selectProvider(id: String, familyKey: String) {
+    static func selectProvider(id: String, scopeKey: String) {
         guard let payload = loadPayload(),
               payload.providers.contains(where: { $0.id == id })
         else { return }
-        setSelectedProviderID(id, for: familyKey)
+        setSelectedProviderID(id, for: scopeKey)
     }
 }
 

@@ -723,6 +723,53 @@ struct AIUsageWidgetPayload: Codable, Sendable {
     )
 }
 
+enum AIUsageWidgetPageSelection {
+    static let pinnedScopeSeparator = ".pinned."
+
+    static func scopeKey(familyKey: String, pinnedProviderID: String?) -> String {
+        guard let pinnedProviderID, !pinnedProviderID.isEmpty else { return familyKey }
+        return familyKey + pinnedScopeSeparator + pinnedProviderID
+    }
+
+    static func writeScope(familyKey: String, pinnedProviderID: String?) -> String {
+        scopeKey(familyKey: familyKey, pinnedProviderID: pinnedProviderID)
+    }
+
+    static func readScopes(familyKey: String, pinnedProviderID: String?, pinAvailable: Bool) -> [String] {
+        let ownScope = writeScope(familyKey: familyKey, pinnedProviderID: pinnedProviderID)
+        // A removed pin can inherit the Automatic page until it has a valid saved selection of its own.
+        return !pinAvailable && ownScope != familyKey ? [ownScope, familyKey] : [ownScope]
+    }
+
+    static func resolvePage(
+        in providers: [AIUsageWidgetProviderPage],
+        pinnedProviderID: String?,
+        savedProviderID: String?,
+        automaticProviderID: String? = nil
+    ) -> (page: AIUsageWidgetProviderPage, index: Int, total: Int)? {
+        guard !providers.isEmpty else { return nil }
+        let preferredIDs = [savedProviderID, pinnedProviderID, automaticProviderID].compactMap { $0 }.filter { !$0.isEmpty }
+        let index = preferredIDs.lazy.compactMap { id in providers.firstIndex { $0.id == id } }.first ?? 0
+        return (providers[index], index, providers.count)
+    }
+
+    static func stepPage(
+        in providers: [AIUsageWidgetProviderPage],
+        pinnedProviderID: String?,
+        savedProviderID: String?,
+        automaticProviderID: String? = nil,
+        by step: Int
+    ) -> (page: AIUsageWidgetProviderPage, index: Int, total: Int)? {
+        guard let current = resolvePage(
+            in: providers, pinnedProviderID: pinnedProviderID, savedProviderID: savedProviderID,
+            automaticProviderID: automaticProviderID
+        ) else { return nil }
+        let count = current.total
+        let index = (current.index + step % count + count) % count
+        return (providers[index], index, count)
+    }
+}
+
 enum AIUsageChartMetric: String, CaseIterable, Identifiable, Sendable {
     case tokens
     case cost
