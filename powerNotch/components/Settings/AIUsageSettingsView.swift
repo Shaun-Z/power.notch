@@ -19,123 +19,107 @@ struct AIUsageSettingsView: View {
     @Default(.aiUsageHideAccountEmails) private var aiUsageHideAccountEmails
     @Default(.aiUsageAllowExternalKeychain) private var aiUsageAllowExternalKeychain
     @Default(.aiUsageEnabledProviders) private var enabledProvidersRaw
+    @Default(.aiUsageWidgetContentSettingsData) private var widgetContentSettingsData
 
     @State private var expandedProvider: AIProviderID?
     @State private var editingMachine: AIUsageRemoteMachine?
 
+    @AppStorage("aiUsage.settings.liveExpanded") private var liveExpanded = true
+    @AppStorage("aiUsage.settings.displayExpanded") private var displayExpanded = true
+    @AppStorage("aiUsage.settings.providersExpanded") private var providersExpanded = false
+    @AppStorage("aiUsage.settings.widgetsExpanded") private var widgetsExpanded = false
+    @AppStorage("aiUsage.settings.multiMachineExpanded") private var multiMachineExpanded = false
+    @State private var widgetRowHeights: [AIProviderID: CGFloat] = [:]
+
     var body: some View {
-        Form {
-            // MARK: - General & Notch Display
-            Section {
-                Defaults.Toggle(key: .enableAIUsageNotchTab) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Show AI Usage tab in expanded Notch")
-                        Text("Adds an AI Usage tab in the top-left header of the expanded Notch view.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                Picker("Auto-refresh interval", selection: $aiUsageRefreshInterval) {
-                    Text("Every 1 minute").tag(60)
-                    Text("Every 2 minutes").tag(120)
-                    Text("Every 5 minutes").tag(300)
-                    Text("Every 15 minutes").tag(900)
-                    Text("Manual only").tag(0)
-                }
-
-                Defaults.Toggle(key: .aiUsageShowRemainingPercent) {
-                    Text("Show remaining quota percentage instead of used percentage")
-                }
-
-                Defaults.Toggle(key: .aiUsageHideAccountEmails) {
-                    Text("Hide account emails and usernames")
-                }
-
-                Defaults.Toggle(key: .aiUsageAllowExternalKeychain) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Allow reading external CLI Keychain items (Claude Code)")
-                        Text("Off by default to avoid macOS Keychain prompts. File credentials (`~/.codex`, `~/.claude`, `~/.gemini`, `~/.local/share/opencode`) are read without Keychain prompts.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            } header: {
-                Text("Display & Refresh")
+        ScrollViewReader { scroll in
+            Form {
+                liveUsageSection(scroll: scroll)
+                displaySection
+                providersSection
+                desktopWidgetsSection
+                multiMachineTrendsSection
             }
+        }
+        .accentColor(.effectiveAccent)
+        .navigationTitle("AI Usage")
+        .onAppear {
+            if usageManager.lastGlobalRefresh == nil {
+                Task { await usageManager.refreshAllEnabled(userInitiated: false) }
+            }
+        }
+    }
 
-            // MARK: - Multi-Machine Trends
-            multiMachineTrendsSection
-
-            // MARK: - Live Usage Overview
-            Section {
-                // Toolbar row inside section so it never overflows the Section header
-                HStack(spacing: 8) {
-                    if let last = usageManager.lastGlobalRefresh {
-                        Label(
-                            "Updated \(last.formatted(date: .omitted, time: .shortened))",
-                            systemImage: "clock"
-                        )
+    private func liveUsageSection(scroll: ScrollViewProxy) -> some View {
+        Section(isExpanded: $liveExpanded) {
+            // Toolbar row inside section so it never overflows the Section header
+            HStack(spacing: 8) {
+                if let last = usageManager.lastGlobalRefresh {
+                    Label(
+                        "Updated \(last.formatted(date: .omitted, time: .shortened))",
+                        systemImage: "clock"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                } else {
+                    Text("Reads local CLI credentials & API balances automatically")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    } else {
-                        Text("Reads local CLI credentials & API balances automatically")
+                }
+
+                Spacer()
+
+                Button {
+                    Task {
+                        await usageManager.autoDetectLocalProviders()
+                    }
+                } label: {
+                    Label("Auto-Detect Local", systemImage: "wand.and.stars")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    Task {
+                        await usageManager.refreshAllEnabled(userInitiated: true)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        if usageManager.isRefreshing {
+                            ProgressView()
+                                .controlSize(.mini)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        Text("Refresh All")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(usageManager.isRefreshing)
+            }
+            .padding(.vertical, 2)
+
+            if usageManager.enabledProviders.isEmpty {
+                HStack(spacing: 10) {
+                    Image(systemName: "sparkles.rectangle.stack")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("No AI Providers Enabled")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Enable providers below or click Auto-Detect Local to scan `~/.codex`, `~/.claude`, `~/.gemini`, `~/.local/share/opencode`, Cursor, and Copilot.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-
-                    Spacer()
-
-                    Button {
-                        Task {
-                            await usageManager.autoDetectLocalProviders()
-                        }
-                    } label: {
-                        Label("Auto-Detect Local", systemImage: "wand.and.stars")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Button {
-                        Task {
-                            await usageManager.refreshAllEnabled(userInitiated: true)
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            if usageManager.isRefreshing {
-                                ProgressView()
-                                    .controlSize(.mini)
-                            } else {
-                                Image(systemName: "arrow.clockwise")
-                            }
-                            Text("Refresh All")
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(usageManager.isRefreshing)
                 }
-                .padding(.vertical, 2)
-
-                if usageManager.enabledProviders.isEmpty {
-                    HStack(spacing: 10) {
-                        Image(systemName: "sparkles.rectangle.stack")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("No AI Providers Enabled")
-                                .font(.subheadline.weight(.semibold))
-                            Text("Enable providers below or click Auto-Detect Local to scan `~/.codex`, `~/.claude`, `~/.gemini`, `~/.local/share/opencode`, Cursor, and Copilot.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .padding(.vertical, 6)
-                } else {
-                    ForEach(usageManager.enabledProviders) { provider in
+                .padding(.vertical, 6)
+            } else {
+                let providers = usageManager.enabledProviders
+                let columns = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: providers.count == 1 ? 1 : 2)
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+                    ForEach(providers) { provider in
                         AIUsageOverviewRow(
                             provider: provider,
                             snapshot: usageManager.snapshots[provider],
@@ -143,56 +127,229 @@ struct AIUsageSettingsView: View {
                             showRemaining: aiUsageShowRemainingPercent,
                             hideEmails: aiUsageHideAccountEmails,
                             onRefresh: {
-                                Task {
-                                    await usageManager.refresh(provider: provider, userInitiated: true)
-                                }
+                                Task { await usageManager.refresh(provider: provider, userInitiated: true) }
                             },
-                            onConfigure: {
-                                withAnimation(.snappy(duration: 0.22)) {
-                                    expandedProvider = provider
-                                }
-                            }
+                            onConfigure: { configure(provider, scroll: scroll) }
                         )
                     }
                 }
-            } header: {
-                Text("Live Usage & Balances")
+            }
+        } header: {
+            Text("Live Usage & Balances")
+        }
+    }
+
+    private var displaySection: some View {
+        Section(isExpanded: $displayExpanded) {
+            Defaults.Toggle(key: .enableAIUsageNotchTab) {
+                Text("Show AI Usage tab in expanded Notch")
+            }
+            .help("Adds an AI Usage tab in the top-left header of the expanded Notch view.")
+
+            LabeledContent("Auto-refresh interval") {
+                Picker("Auto-refresh interval", selection: $aiUsageRefreshInterval) {
+                    Text("Every 1 minute").tag(60)
+                    Text("Every 2 minutes").tag(120)
+                    Text("Every 5 minutes").tag(300)
+                    Text("Every 15 minutes").tag(900)
+                    Text("Manual only").tag(0)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .padding(.trailing, 2)
             }
 
-            // MARK: - Providers Configuration
-            Section {
-                ForEach(AIProviderID.allCases) { provider in
-                    AIProviderConfigurationRow(
-                        provider: provider,
-                        isExpanded: expandedProvider == provider,
-                        onToggleExpand: {
-                            withAnimation(.snappy(duration: 0.22)) {
-                                expandedProvider = expandedProvider == provider ? nil : provider
-                            }
-                        }
-                    )
+            Defaults.Toggle(key: .aiUsageShowRemainingPercent) {
+                Text("Show remaining quota percentage instead of used percentage")
+            }
+
+            Defaults.Toggle(key: .aiUsageHideAccountEmails) {
+                Text("Hide account emails and usernames")
+            }
+
+            Defaults.Toggle(key: .aiUsageAllowExternalKeychain) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Allow reading external CLI Keychain items (Claude Code)")
+                    Text("Off by default to avoid Keychain prompts. Local credential files can be read without prompting.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            } header: {
-                Text("Providers & Credentials")
-            } footer: {
-                Text("API keys entered manually are stored locally in PowerNotch's sandboxed Application Support container (0600 permissions) without macOS Keychain prompts.")
+            }
+        } header: {
+            Text("Display & Refresh")
+        }
+    }
+
+    private var providersSection: some View {
+        Section(isExpanded: $providersExpanded) {
+            ForEach(AIProviderID.allCases) { provider in
+                AIProviderConfigurationRow(
+                    provider: provider,
+                    isExpanded: expandedProvider == provider,
+                    onToggleExpand: {
+                        withAnimation(.snappy(duration: 0.22)) {
+                            expandedProvider = expandedProvider == provider ? nil : provider
+                        }
+                    }
+                )
+                .id(Self.editorID(provider))
+            }
+            Text("API keys entered manually are stored locally in PowerNotch's sandboxed Application Support container (0600 permissions) without macOS Keychain prompts.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("Providers & Credentials")
+        }
+    }
+
+    private static func editorID(_ provider: AIProviderID) -> String {
+        "aiUsage.settings.editor.\(provider.rawValue)"
+    }
+
+    private func configure(_ provider: AIProviderID, scroll: ScrollViewProxy) {
+        providersExpanded = true
+        expandedProvider = provider
+        Task { @MainActor in
+            await Task.yield()
+            withAnimation(.snappy(duration: 0.22)) {
+                scroll.scrollTo(Self.editorID(provider), anchor: .top)
+            }
+        }
+    }
+
+    private var desktopWidgetsSection: some View {
+        let enabledIDs = usageManager.enabledProviders.map(\.rawValue)
+        let settings = AIUsageWidgetContentSettings.decode(widgetContentSettingsData)
+        let ordered = settings.orderedProviderIDs(enabledProviderIDs: enabledIDs)
+        let visible = Set(settings.visibleProviderIDs(enabledProviderIDs: enabledIDs))
+        let providers = ordered.compactMap(AIProviderID.init(rawValue:))
+
+        return Section(isExpanded: $widgetsExpanded) {
+            if providers.isEmpty {
+                Text("Enable a provider to customize desktop widgets.")
+                    .foregroundStyle(.secondary)
+            } else {
+                List {
+                    ForEach(providers) { provider in
+                        let id = provider.rawValue
+                        let isVisible = visible.contains(id)
+                        let isLast = isVisible && visible.count == 1
+
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "line.3.horizontal")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                                .padding(.top, 4)
+
+                            Toggle(provider.displayName, isOn: Binding(get: { isVisible }, set: { show in
+                                updateWidgetContentSettings { settings in
+                                    settings.setProviderVisibility(show, providerID: id, enabledProviderIDs: enabledIDs)
+                                }
+                            }))
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                            .frame(width: 136, alignment: .leading)
+                            .disabled(isLast)
+                            .help(isLast ? "Keep at least one provider visible." : "Show this provider in desktop widgets.")
+
+                            widgetProviderItems(provider, settings: settings, providerVisible: isVisible)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .opacity(isVisible ? 1 : 0.55)
+                        }
+                        .padding(.vertical, 4)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            widgetRowHeights[provider] = height
+                        }
+                        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                    }
+                    .onMove { offsets, destination in
+                        var reordered = ordered
+                        reordered.move(fromOffsets: offsets, toOffset: destination)
+                        updateWidgetContentSettings { $0.reorderProviderIDs(reordered, enabledProviderIDs: enabledIDs) }
+                    }
+                }
+                .listStyle(.plain)
+                .environment(\.defaultMinListRowHeight, 0)
+                .frame(height: providers.reduce(2) { total, provider in
+                    total + (widgetRowHeights[provider] ?? 48) + 1
+                })
+                Text("Drag providers to change their widget order.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+        } header: {
+            Text("Desktop Widgets")
         }
-        .accentColor(.effectiveAccent)
-        .navigationTitle("AI Usage")
-        .onAppear {
-            if usageManager.lastGlobalRefresh == nil {
-                Task {
-                    await usageManager.refreshAllEnabled(userInitiated: false)
+    }
+
+    @ViewBuilder
+    private func widgetProviderItems(
+        _ provider: AIProviderID, settings: AIUsageWidgetContentSettings, providerVisible: Bool
+    ) -> some View {
+        let snapshot = usageManager.snapshots[provider]
+        let groups = AIUsageRingGroup.build(from: snapshot?.windows ?? [])
+        let balanceCurrency = snapshot?.balance.map { AIUsageCost.normalizedCurrency($0.currency) }
+        let balanceID = balanceCurrency.map { AIUsageWidgetContentSettings.balanceItemID(currency: $0) }
+        let ids = groups.map(\.id) + (balanceID.map { [$0] } ?? [])
+        let providerID = provider.rawValue
+        let visible = Set(settings.visibleItemIDs(providerID: providerID, itemIDs: ids, keepOne: providerVisible))
+
+        if !ids.isEmpty {
+            WidgetChipFlow() {
+                ForEach(groups) { group in
+                    let windowLabels = [group.outerWindow.label, group.innerWindow?.label]
+                        .compactMap { $0 }
+                        .joined(separator: " / ")
+                    widgetItemToggle(Text(group.label), id: group.id, providerID: providerID,
+                                     itemIDs: ids, visible: visible, providerVisible: providerVisible,
+                                     detail: windowLabels)
+                }
+                if let balanceID, let balanceCurrency {
+                    widgetItemToggle(Text("Balance (\(balanceCurrency))"), id: balanceID, providerID: providerID,
+                                     itemIDs: ids, visible: visible, providerVisible: providerVisible,
+                                     detail: String(localized: "Balance in \(balanceCurrency)"))
                 }
             }
         }
     }
 
+    private func widgetItemToggle(
+        _ label: Text, id: String, providerID: String, itemIDs: [String], visible: Set<String>, providerVisible: Bool,
+        detail: String
+    ) -> some View {
+        let isVisible = visible.contains(id)
+        let isLast = providerVisible && isVisible && visible.count == 1
+        let help = isLast
+            ? String(localized: "Keep at least one ring or balance visible for this provider.") + "\n" + detail
+            : detail
+        return Toggle(isOn: Binding(get: { isVisible }, set: { show in
+            updateWidgetContentSettings { settings in
+                let enabledIDs = usageManager.enabledProviders.map(\.rawValue)
+                let isProviderVisible = settings.visibleProviderIDs(enabledProviderIDs: enabledIDs).contains(providerID)
+                settings.setItemVisibility(
+                    show, itemID: id, providerID: providerID, itemIDs: itemIDs, providerVisible: isProviderVisible
+                )
+            }
+        })) {
+            label
+        }
+        .toggleStyle(WidgetItemChipStyle())
+        .disabled(isLast)
+        .help(help)
+    }
+
+    private func updateWidgetContentSettings(_ update: (inout AIUsageWidgetContentSettings) -> Void) {
+        let previous = AIUsageWidgetContentSettings.decode(widgetContentSettingsData)
+        var updated = previous
+        update(&updated)
+        guard updated != previous, let data = try? JSONEncoder().encode(updated) else { return }
+        widgetContentSettingsData = data
+    }
+
     private var multiMachineTrendsSection: some View {
-        Section {
+        Section(isExpanded: $multiMachineExpanded) {
             Defaults.Toggle(key: .aiUsageAllowRemotePull) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Allow other Macs to pull this Mac’s usage")
@@ -402,88 +559,31 @@ private struct AIUsageOverviewRow: View {
     let onRefresh: () -> Void
     let onConfigure: () -> Void
 
-    /// Source (`codex-oauth`, `agy-cli`, …) stacked over the account: in a row that already
-    /// carries the name, the plan badge and the actions, two narrow lines cost less width than
-    /// one long run of monospaced text.
-    @ViewBuilder
-    private var identityColumn: some View {
-        let source = (snapshot?.sourceLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let account = hideEmails
-            ? ""
-            : (snapshot?.accountLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if !source.isEmpty || !account.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                if !source.isEmpty {
-                    Text(source)
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                if !account.isEmpty {
-                    Text(account)
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .layoutPriority(-1)
-        }
+    private var identity: String {
+        [snapshot?.sourceLabel, hideEmails ? nil : snapshot?.accountLabel]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Top bar: Icon + Provider Name + Plan Badge + Account + Actions
-            HStack(spacing: 8) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(provider.accentColor.opacity(0.16))
-                        .frame(width: 26, height: 26)
-                    AIProviderIconView(provider: provider, size: 15)
-                        .foregroundStyle(provider.accentColor)
-                }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                AIProviderIconView(provider: provider, size: 15)
+                    .foregroundStyle(provider.accentColor)
 
                 Text(provider.displayName)
                     .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
 
-                if let plan = snapshot?.planName, !plan.isEmpty {
-                    Text(plan)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(provider.accentColor)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(
-                            Capsule()
-                                .fill(provider.accentColor.opacity(0.14))
-                        )
-                        .lineLimit(1)
-                }
-
-                identityColumn
-
-                Spacer(minLength: 4)
-
-                // If provider has both windows AND a balance the card body already lines the
-                // balance up under the rings; showing it in the header too just says it twice.
-                if let snapshot, !snapshot.windows.isEmpty, let balance = snapshot.balance,
-                   balance.settingsSummaryLine(showRemaining: showRemaining) == nil
-                {
-                    Text(balance.formattedRemaining)
-                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                }
+                Spacer(minLength: 0)
 
                 Button(action: onRefresh) {
                     if isRefreshing {
-                        ProgressView()
-                            .controlSize(.mini)
+                        ProgressView().controlSize(.mini)
                     } else {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 11, weight: .medium))
                     }
                 }
                 .buttonStyle(.borderless)
@@ -494,11 +594,34 @@ private struct AIUsageOverviewRow: View {
                         NSWorkspace.shared.open(url)
                     } label: {
                         Image(systemName: "arrow.up.right.square")
-                            .font(.system(size: 11, weight: .medium))
                     }
                     .buttonStyle(.borderless)
                     .help("Open \(provider.displayName) Dashboard")
                 }
+
+                Button(action: onConfigure) {
+                    Image(systemName: "gearshape")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Configure")
+                .help("Configure")
+            }
+            .font(.caption)
+
+            if let plan = snapshot?.planName, !plan.isEmpty {
+                Text(plan)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(provider.accentColor)
+                    .lineLimit(1)
+                    .help(plan)
+            }
+            if !identity.isEmpty {
+                Text(identity)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(identity)
             }
 
             // Body: Windows (Concentric/Single Rings + Full Text), Balance, or Error
@@ -510,11 +633,11 @@ private struct AIUsageOverviewRow: View {
                             ringGroupRow(group)
                         }
                     }
-                    if let breakdown = snapshot.balance?.settingsSummaryLine(showRemaining: showRemaining) {
-                        Text(breakdown)
-                            .font(.system(size: 10.5))
+                    if let balance = snapshot.balance {
+                        let summary = balance.settingsSummaryLine(showRemaining: showRemaining) ?? balance.formattedRemaining
+                        Text(summary)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(2)
                     }
                     if let note = snapshot.statusNote, !note.isEmpty {
                         Text(note)
@@ -523,7 +646,7 @@ private struct AIUsageOverviewRow: View {
                             .lineLimit(2)
                     }
                 } else if let balance = snapshot.balance {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(balance.formattedRemaining)
                             .font(.system(size: 16, weight: .bold, design: .monospaced))
                         if let secondary = balance.settingsSummaryLine(showRemaining: showRemaining) {
@@ -532,7 +655,6 @@ private struct AIUsageOverviewRow: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
-                        Spacer()
                     }
                     if let note = snapshot.statusNote, !note.isEmpty {
                         Text(note)
@@ -556,10 +678,6 @@ private struct AIUsageOverviewRow: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button("Configure…", action: onConfigure)
-                            .font(.caption)
-                            .buttonStyle(.link)
                     }
                 }
             } else {
@@ -574,7 +692,9 @@ private struct AIUsageOverviewRow: View {
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder
@@ -586,22 +706,20 @@ private struct AIUsageOverviewRow: View {
             let innerPct = showRemaining ? inner.remainingPercent : inner.clampedUsedPercent
             let innerColor = provider.innerRingColor(for: inner)
 
-            HStack(spacing: 12) {
+            HStack(spacing: 6) {
                 AIUsageDualRingGauge(
                     outerProgress: outerPct / 100.0,
                     innerProgress: innerPct / 100.0,
                     outerColor: outerColor,
                     innerColor: innerColor,
-                    size: 38,
+                    size: 28,
                     outerLineWidth: 3.4,
                     innerLineWidth: 3.0,
                     ringGap: 2.2,
                     outerTrackColor: Color.primary.opacity(0.11),
                     innerTrackColor: Color.primary.opacity(0.09)
                 )
-                // One gauge column width for every group, so the reading/reset columns below stay
-                // aligned between a dual-ring pool and a single-ring one.
-                .frame(width: 38, height: 38)
+                .frame(width: 28, height: 28)
 
                 VStack(alignment: .leading, spacing: 4) {
                     windowTextLine(
@@ -619,17 +737,17 @@ private struct AIUsageOverviewRow: View {
                 }
             }
         } else {
-            HStack(spacing: 12) {
+            HStack(spacing: 6) {
                 AIUsageSingleRingGauge(
                     progress: outerPct / 100.0,
                     color: outerColor,
                     centerLabel: String(format: "%.0f%%", outerPct),
-                    size: 34,
+                    size: 28,
                     lineWidth: 3.2,
                     trackColor: Color.primary.opacity(0.11),
                     labelColor: .primary
                 )
-                .frame(width: 38, height: 38)
+                .frame(width: 28, height: 28)
 
                 windowTextLine(
                     group.outerWindow,
@@ -641,63 +759,89 @@ private struct AIUsageOverviewRow: View {
         }
     }
 
-    /// Reading and countdown live in two fixed columns so they line up down the whole provider,
-    /// even when one pool needs two lines of text.
-    private static let percentageColumnWidth: CGFloat = 66
-    private static let resetColumnWidth: CGFloat = 106
-
-    @ViewBuilder
     private func windowTextLine(
         _ window: AIUsageRateWindow,
         displayPct: Double,
         indicatorColor: Color,
         ringHint: String?
     ) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
             if ringHint != nil {
                 Circle()
                     .fill(indicatorColor)
-                    .frame(width: 6, height: 6)
-                    .alignmentGuide(.firstTextBaseline) { dimensions in
-                        dimensions[VerticalAlignment.center] + 3.5
-                    }
+                    .frame(width: 5, height: 5)
             }
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(window.label)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .lineLimit(1)
+            Text(window.label)
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
 
-                // The used/limit figure belongs to the pool above it, not to the right-hand
-                // columns, so it stacks under the name.
-                if let detail = window.detailText {
-                    Text(detail)
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 6)
+            Spacer(minLength: 0)
 
             Text(String(format: "%.0f%% %@", displayPct, showRemaining ? "left" : "used"))
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .font(.system(.caption, design: .monospaced).weight(.bold))
                 .foregroundStyle(indicatorColor)
-                .lineLimit(1)
-                .frame(width: Self.percentageColumnWidth, alignment: .trailing)
-
-            Group {
-                if let reset = window.resetSummaryText {
-                    Text(reset)
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                } else {
-                    Color.clear.frame(height: 0)
-                }
-            }
-            .frame(width: Self.resetColumnWidth, alignment: .trailing)
+                .fixedSize(horizontal: true, vertical: false)
         }
+        .help([window.label, window.detailText, window.resetSummaryText].compactMap { $0 }.joined(separator: "\n"))
+    }
+}
+
+private struct WidgetChipFlow: Layout {
+    private let spacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(subviews, width: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames = arrange(subviews, width: bounds.width).frames
+        for (subview, frame) in zip(subviews, frames) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                anchor: .topLeading, proposal: ProposedViewSize(frame.size)
+            )
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (frames: [CGRect], size: CGSize) {
+        var frames: [CGRect] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let ideal = subview.sizeThatFits(.unspecified)
+            let size = ideal.width > width ? subview.sizeThatFits(ProposedViewSize(width: width, height: nil)) : ideal
+            if x > 0, x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            usedWidth = max(usedWidth, x + size.width)
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return (frames, CGSize(width: usedWidth, height: y + rowHeight))
+    }
+}
+
+private struct WidgetItemChipStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            configuration.label
+                .font(.caption2.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(configuration.isOn ? Color.accentColor.opacity(0.20) : .primary.opacity(0.07), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
     }
 }
 
@@ -783,102 +927,109 @@ private struct AIProviderConfigurationRow: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    // Region selector for MiMo / GLM / Kimi (menu style to prevent horizontal overflow)
-                    if provider.supportsRegionSelection {
-                        Picker(
-                            "Endpoint / Region",
-                            selection: Binding(
-                                get: { config.region },
-                                set: { newRegion in
-                                    var updated = config
-                                    updated.region = newRegion
-                                    usageManager.updateConfig(updated)
-                                    Task { await usageManager.refresh(provider: provider, userInitiated: true) }
+                    Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                        // Region selector for MiMo / GLM / Kimi (menu style to prevent horizontal overflow)
+                        if provider.supportsRegionSelection {
+                            GridRow {
+                                Text("Endpoint / Region").font(.caption).foregroundStyle(.secondary)
+                                Picker(
+                                    "Endpoint / Region",
+                                    selection: Binding(
+                                        get: { config.region },
+                                        set: { newRegion in
+                                            var updated = config
+                                            updated.region = newRegion
+                                            usageManager.updateConfig(updated)
+                                            Task { await usageManager.refresh(provider: provider, userInitiated: true) }
+                                        }
+                                    )
+                                ) {
+                                    ForEach(provider.availableRegions, id: \.id) { item in
+                                        Text(item.title).tag(item.id)
+                                    }
                                 }
-                            )
-                        ) {
-                            ForEach(provider.availableRegions, id: \.id) { item in
-                                Text(item.title).tag(item.id)
+                                .pickerStyle(.menu)
+                                .labelsHidden()
+                                .controlSize(.small)
                             }
                         }
-                        .pickerStyle(.menu)
-                        .controlSize(.small)
-                    }
 
-                    // GitHub Copilot Device Flow Helper
-                    if provider == .copilot {
-                        copilotDeviceFlowSection
-                    }
+                        // GitHub Copilot Device Flow Helper
+                        if provider == .copilot {
+                            copilotDeviceFlowSection
+                                .gridCellColumns(2)
+                        }
 
-                    // API Key / Token / Cookie input stored in PowerNotch Keychain
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("API Key / Token Override:")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        // API Key / Token / Cookie input stored in PowerNotch Keychain
+                        GridRow {
+                            Text("API Key / Token Override:")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
 
-                        HStack(spacing: 6) {
-                            Group {
-                                if showPlainSecret {
-                                    TextField(secretPlaceholder, text: $secretInput)
-                                } else {
-                                    SecureField(secretPlaceholder, text: $secretInput)
+                            HStack(spacing: 6) {
+                                Group {
+                                    if showPlainSecret {
+                                        TextField(secretPlaceholder, text: $secretInput)
+                                    } else {
+                                        SecureField(secretPlaceholder, text: $secretInput)
+                                    }
                                 }
-                            }
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
 
-                            Button {
-                                showPlainSecret.toggle()
-                            } label: {
-                                Image(systemName: showPlainSecret ? "eye.slash" : "eye")
-                            }
-                            .buttonStyle(.borderless)
-                            .help(showPlainSecret ? "Hide secret" : "Show secret")
-
-                            Button("Save") {
-                                AIUsageKeychainStore.writeSecret(secretInput, for: provider)
-                                hasStoredSecret = AIUsageKeychainStore.readSecret(for: provider) != nil
-                                Task {
-                                    await usageManager.refresh(provider: provider, userInitiated: true)
+                                Button {
+                                    showPlainSecret.toggle()
+                                } label: {
+                                    Image(systemName: showPlainSecret ? "eye.slash" : "eye")
                                 }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .disabled(secretInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                .buttonStyle(.borderless)
+                                .help(showPlainSecret ? "Hide secret" : "Show secret")
 
-                            if hasStoredSecret {
-                                Button("Clear", role: .destructive) {
-                                    secretInput = ""
-                                    AIUsageKeychainStore.writeSecret("", for: provider)
-                                    hasStoredSecret = false
+                                Button("Save") {
+                                    AIUsageKeychainStore.writeSecret(secretInput, for: provider)
+                                    hasStoredSecret = AIUsageKeychainStore.readSecret(for: provider) != nil
                                     Task {
                                         await usageManager.refresh(provider: provider, userInitiated: true)
                                     }
                                 }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
+                                .disabled(secretInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                                if hasStoredSecret {
+                                    Button("Clear", role: .destructive) {
+                                        secretInput = ""
+                                        AIUsageKeychainStore.writeSecret("", for: provider)
+                                        hasStoredSecret = false
+                                        Task {
+                                            await usageManager.refresh(provider: provider, userInitiated: true)
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
                             }
                         }
-                    }
 
-                    // Custom Base URL override
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Custom Base URL (Optional):")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField(
-                            "Default official endpoint",
-                            text: Binding(
-                                get: { config.customBaseURL },
-                                set: { newURL in
-                                    var updated = config
-                                    updated.customBaseURL = newURL
-                                    usageManager.updateConfig(updated)
-                                }
+                        // Custom Base URL override
+                        GridRow {
+                            Text("Custom Base URL (Optional):")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextField(
+                                "Default official endpoint",
+                                text: Binding(
+                                    get: { config.customBaseURL },
+                                    set: { newURL in
+                                        var updated = config
+                                        updated.customBaseURL = newURL
+                                        usageManager.updateConfig(updated)
+                                    }
+                                )
                             )
-                        )
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11, design: .monospaced))
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11, design: .monospaced))
+                        }
                     }
                 }
                 .padding(10)

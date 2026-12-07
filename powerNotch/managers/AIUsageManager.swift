@@ -306,7 +306,8 @@ final class AIUsageManager: ObservableObject {
             hourlyHistories: cachedHourlyHistories,
             deviceHistories: cachedDeviceHistories,
             showRemainingPercent: Defaults[.aiUsageShowRemainingPercent],
-            hideAccountEmails: Defaults[.aiUsageHideAccountEmails]
+            hideAccountEmails: Defaults[.aiUsageHideAccountEmails],
+            contentSettings: AIUsageWidgetContentSettings.decode(Defaults[.aiUsageWidgetContentSettingsData])
         )
     }
 
@@ -468,6 +469,13 @@ final class AIUsageManager: ObservableObject {
             .store(in: &cancellables)
 
         Defaults.publisher(.aiUsageHideAccountEmails, options: [])
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.syncWidgetSnapshot()
+            }
+            .store(in: &cancellables)
+
+        Defaults.publisher(.aiUsageWidgetContentSettingsData, options: [])
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.syncWidgetSnapshot()
