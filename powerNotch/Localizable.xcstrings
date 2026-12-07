@@ -3273,6 +3273,12 @@
         }
       }
     },
+    "Balance (%@)" : {
+
+    },
+    "Balance in %@" : {
+
+    },
     "Battery" : {
       "localizations" : {
         "ar" : {
@@ -7144,6 +7150,9 @@
         }
       }
     },
+    "Desktop Widgets" : {
+
+    },
     "Detected peers" : {
 
     },
@@ -7765,6 +7774,9 @@
         }
       }
     },
+    "Drag providers to change their widget order." : {
+
+    },
     "Drop files here" : {
       "localizations" : {
         "ar" : {
@@ -8075,6 +8087,9 @@
       }
     },
     "Edit…" : {
+
+    },
+    "Enable a provider to customize desktop widgets." : {
 
     },
     "Enable blur effect behind album art" : {
@@ -11943,6 +11958,12 @@
         }
       }
     },
+    "Keep at least one provider visible." : {
+
+    },
+    "Keep at least one ring or balance visible for this provider." : {
+
+    },
     "Last pull: %@" : {
 
     },
@@ -15607,7 +15628,7 @@
     "Off" : {
 
     },
-    "Off by default to avoid macOS Keychain prompts. File credentials (`~/.codex`, `~/.claude`, `~/.gemini`, `~/.local/share/opencode`) are read without Keychain prompts." : {
+    "Off by default to avoid Keychain prompts. Local credential files can be read without prompting." : {
 
     },
     "Opacity" : {
@@ -20389,6 +20410,9 @@
           }
         }
       }
+    },
+    "Show this provider in desktop widgets." : {
+
     },
     "Sign in with GitHub Device Flow" : {
 
