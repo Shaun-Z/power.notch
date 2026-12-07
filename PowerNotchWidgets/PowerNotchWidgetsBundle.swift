@@ -12,5 +12,6 @@ import WidgetKit
 struct PowerNotchWidgetsBundle: WidgetBundle {
     var body: some Widget {
         PowerNotchAIUsageWidget()
+        PowerNotchAIUsageSingleProviderWidget()
     }
 }

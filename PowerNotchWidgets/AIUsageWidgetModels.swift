@@ -8,6 +8,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import WidgetKit
 
 typealias AIUsageWidgetConstants = AIUsageWidgetSharedConstants
 
@@ -159,18 +160,10 @@ enum AIUsageWidgetStore {
         scopeKey: String,
         advancingBy step: Int = 0
     ) -> (page: AIUsageWidgetProviderPage, index: Int, total: Int)? {
-        let separator = scopeKey.range(of: AIUsageWidgetPageSelection.pinnedScopeSeparator)
-        let family = separator.map { String(scopeKey[..<$0.lowerBound]) } ?? scopeKey
-        let pinnedID = separator.map { String(scopeKey[$0.upperBound...]) }
-        let pinAvailable = pinnedID.map { pin in providers.contains { $0.id == pin } } ?? false
-        let readScopes = AIUsageWidgetPageSelection.readScopes(
-            familyKey: family, pinnedProviderID: pinnedID, pinAvailable: pinAvailable
-        )
         return AIUsageWidgetPageSelection.stepPage(
             in: providers,
-            pinnedProviderID: pinnedID,
-            savedProviderID: readScopes.first.flatMap { selectedProviderID(for: $0) },
-            automaticProviderID: readScopes.dropFirst().first.flatMap { selectedProviderID(for: $0) },
+            pinnedProviderID: nil,
+            savedProviderID: selectedProviderID(for: scopeKey),
             by: step
         )
     }
@@ -180,6 +173,12 @@ enum AIUsageWidgetStore {
               let next = resolvePage(in: payload.providers, scopeKey: scopeKey, advancingBy: step)
         else { return }
         setSelectedProviderID(next.page.id, for: scopeKey)
+    }
+
+    static func reloadAllWidgets() {
+        for kind in AIUsageWidgetConstants.allWidgetKinds {
+            WidgetCenter.shared.reloadTimelines(ofKind: kind)
+        }
     }
 
     static func selectProvider(id: String, scopeKey: String) {

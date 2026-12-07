@@ -147,7 +147,9 @@ final class AIUsageWidgetExtensionLifecycle: @unchecked Sendable {
                     return true
                 }
                 if shouldReload {
-                    WidgetCenter.shared.reloadTimelines(ofKind: AIUsageWidgetBridgeConstants.widgetKind)
+                    for kind in AIUsageWidgetBridgeConstants.allWidgetKinds {
+                        WidgetCenter.shared.reloadTimelines(ofKind: kind)
+                    }
                     return
                 }
             }
@@ -303,7 +305,9 @@ enum AIUsageWidgetSync {
     private static func reloadTimelines() {
         Task.detached(priority: .utility) {
             AIUsageWidgetExtensionLifecycle.reconcileBeforeReload()
-            WidgetCenter.shared.reloadTimelines(ofKind: AIUsageWidgetBridgeConstants.widgetKind)
+            for kind in AIUsageWidgetBridgeConstants.allWidgetKinds {
+                WidgetCenter.shared.reloadTimelines(ofKind: kind)
+            }
         }
     }
 

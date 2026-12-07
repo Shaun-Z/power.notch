@@ -8,7 +8,6 @@
 
 import AppIntents
 import Foundation
-import WidgetKit
 
 struct AIUsageWidgetProviderEntity: AppEntity {
     static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "AI Provider")
@@ -30,16 +29,16 @@ struct AIUsageWidgetProviderQuery: EntityQuery {
 
     func entities(for identifiers: [String]) async throws -> [AIUsageWidgetProviderEntity] {
         let providers = try await suggestedEntities()
-        // Preserve saved pins through temporary gaps in the payload. Only active providers are suggested.
+        // Keep a saved selection resolvable after it disappears from the visible options.
         return identifiers.map { id in
             providers.first { $0.id == id } ?? AIUsageWidgetProviderEntity(id: id, displayName: id)
         }
     }
 }
 
-struct AIUsageWidgetConfigurationIntent: WidgetConfigurationIntent {
-    static var title: LocalizedStringResource = "AI Usage Widget"
-    static var description = IntentDescription("Choose a starting provider or leave it unset for Automatic.")
+struct AIUsageSingleProviderConfigurationIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "AI Provider Widget"
+    static var description = IntentDescription("Choose the AI provider this widget shows.")
 
     @Parameter(title: "Provider")
     var provider: AIUsageWidgetProviderEntity?
@@ -68,7 +67,7 @@ struct AIUsageWidgetTurnPageIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         AIUsageWidgetStore.turnPage(step: step, scopeKey: scopeKey)
-        WidgetCenter.shared.reloadTimelines(ofKind: AIUsageWidgetConstants.widgetKind)
+        AIUsageWidgetStore.reloadAllWidgets()
         return .result()
     }
 }
@@ -96,7 +95,7 @@ struct AIUsageWidgetSelectProviderIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         AIUsageWidgetStore.selectProvider(id: providerID, scopeKey: scopeKey)
-        WidgetCenter.shared.reloadTimelines(ofKind: AIUsageWidgetConstants.widgetKind)
+        AIUsageWidgetStore.reloadAllWidgets()
         return .result()
     }
 }
@@ -125,8 +124,8 @@ struct AIUsageWidgetSelectChartMetricIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         if let metric = AIUsageChartMetric(rawValue: metricRaw) {
             AIUsageWidgetStore.setSelectedChartMetric(metric, scopeKey: scopeKey)
-            WidgetCenter.shared.reloadTimelines(ofKind: AIUsageWidgetConstants.widgetKind)
         }
+        AIUsageWidgetStore.reloadAllWidgets()
         return .result()
     }
 }
@@ -155,8 +154,8 @@ struct AIUsageWidgetSelectChartRangeIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         if let range = AIUsageChartRange(rawValue: rangeRaw) {
             AIUsageWidgetStore.setSelectedChartRange(range, scopeKey: scopeKey)
-            WidgetCenter.shared.reloadTimelines(ofKind: AIUsageWidgetConstants.widgetKind)
         }
+        AIUsageWidgetStore.reloadAllWidgets()
         return .result()
     }
 }
@@ -183,7 +182,7 @@ struct AIUsageWidgetSelectChartDeviceIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         AIUsageWidgetStore.setSelectedChartDeviceID(deviceID, scopeKey: scopeKey)
-        WidgetCenter.shared.reloadTimelines(ofKind: AIUsageWidgetConstants.widgetKind)
+        AIUsageWidgetStore.reloadAllWidgets()
         return .result()
     }
 }
@@ -210,7 +209,7 @@ struct AIUsageWidgetRefreshIntent: AppIntent {
             )
         }
         #endif
-        WidgetCenter.shared.reloadTimelines(ofKind: AIUsageWidgetConstants.widgetKind)
+        AIUsageWidgetStore.reloadAllWidgets()
         return .result()
     }
 }

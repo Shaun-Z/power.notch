@@ -1,0 +1,181 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "· %@" : {
+
+    },
+    "%@" : {
+
+    },
+    "%@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "%lld/%lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld/%2$lld"
+          }
+        }
+      }
+    },
+    "%lld%%" : {
+
+    },
+    "5h %lld%%" : {
+
+    },
+    "5h %lld%% · 7d %lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "5h %1$lld%% · 7d %2$lld%%"
+          }
+        }
+      }
+    },
+    "7d %lld%%" : {
+
+    },
+    "AI Provider" : {
+
+    },
+    "AI Provider Widget" : {
+
+    },
+    "AI Usage" : {
+
+    },
+    "Base" : {
+
+    },
+    "Choose a provider in Edit Widget." : {
+
+    },
+    "Choose the AI provider this widget shows." : {
+
+    },
+    "Day" : {
+
+    },
+    "Device ID" : {
+
+    },
+    "Enable AI providers in PowerNotch Settings to see usage rings here." : {
+
+    },
+    "Jump directly to a specific configured AI provider page in the desktop widget." : {
+
+    },
+    "left" : {
+
+    },
+    "Metric" : {
+
+    },
+    "Monitor each configured AI provider with concentric usage rings and interactive page navigation." : {
+
+    },
+    "No %@ %@ yet" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "No %1$@ %2$@ yet"
+          }
+        }
+      }
+    },
+    "No AI Providers" : {
+
+    },
+    "Outer" : {
+
+    },
+    "Outer 5h · Inner 7d" : {
+
+    },
+    "Provider" : {
+
+    },
+    "Provider ID" : {
+
+    },
+    "Provider Unavailable" : {
+
+    },
+    "Range" : {
+
+    },
+    "Refresh AI Usage" : {
+
+    },
+    "Request PowerNotch to refresh AI usage data." : {
+
+    },
+    "Resets in %@" : {
+
+    },
+    "Select 30-Day Chart Metric" : {
+
+    },
+    "Select AI Provider Page" : {
+
+    },
+    "Select Trend Device" : {
+
+    },
+    "Select Trend Range" : {
+
+    },
+    "Show one AI provider. Add several and choose a different provider for each in Edit Widget." : {
+
+    },
+    "Show usage trends for all devices or one device." : {
+
+    },
+    "Step" : {
+
+    },
+    "Switch the 30-day usage line chart between Tokens, Spend, and Requests." : {
+
+    },
+    "Switch the usage line chart between 24 hours, 7 days, and 30 days." : {
+
+    },
+    "Switch to the next or previous configured AI provider in the desktop widget." : {
+
+    },
+    "Switches to the next device" : {
+
+    },
+    "Trend" : {
+
+    },
+    "Trend device: %@" : {
+
+    },
+    "Turn AI Usage Page" : {
+
+    },
+    "Updated %@" : {
+
+    },
+    "used" : {
+
+    },
+    "Widget Scope" : {
+
+    }
+  },
+  "version" : "1.0"
+}

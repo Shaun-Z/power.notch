@@ -445,6 +445,8 @@ public enum AIUsageWidgetSharedConstants {
     }
     public static let currentSchemaVersion = 4
     public static let widgetKind = "com.powernotch.app.aiUsageWidget"
+    public static let singleProviderWidgetKind = "com.powernotch.app.aiUsageSingleProviderWidget"
+    public static let allWidgetKinds = [widgetKind, singleProviderWidgetKind]
     public static let payloadFileName = "ai-usage-widget-state.json"
     private static let ledgerFileName = "ai-usage-daily-ledger.json"
     public static let refreshRequestNotification = Notification.Name("com.powernotch.app.aiUsage.requestRefresh")
@@ -770,10 +772,36 @@ enum AIUsageWidgetPageSelection {
     }
 }
 
+enum AIUsageWidgetSingleProviderSelection {
+    case page(AIUsageWidgetProviderPage)
+    case noProviders
+    case unavailable
+
+    static func resolve(
+        in providers: [AIUsageWidgetProviderPage],
+        configuredProviderID: String?
+    ) -> Self {
+        if let configuredProviderID {
+            guard let page = providers.first(where: { $0.id == configuredProviderID }) else {
+                return .unavailable
+            }
+            return .page(page)
+        }
+        guard let first = providers.first else { return .noProviders }
+        return .page(first)
+    }
+
+    static func scopeKey(familyKey: String, providerID: String) -> String {
+        "single.\(familyKey).\(providerID)"
+    }
+}
+
 enum AIUsageChartMetric: String, CaseIterable, Identifiable, Sendable {
     case tokens
     case cost
     case requests
+
+    static let mediumBalanceTrend: Self = .cost
 
     var id: String { rawValue }
 
@@ -803,6 +831,10 @@ enum AIUsageChartMetric: String, CaseIterable, Identifiable, Sendable {
 
     func total(for points: [AIUsageWidgetDailyPoint]) -> Double {
         points.reduce(0) { $0 + value(for: $1) }
+    }
+
+    func maximum(in points: [AIUsageWidgetDailyPoint]) -> Double {
+        points.lazy.map { value(for: $0) }.max() ?? 0
     }
 }
 
