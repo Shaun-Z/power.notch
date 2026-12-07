@@ -3,25 +3,20 @@
     <channel>
         <title>powerNotch</title>
         <item>
-            <title>0.2.2</title>
-            <pubDate>Fri, 04 Dec 2026 08:28:29 +0000</pubDate>
+            <title>0.2.3</title>
+            <pubDate>Mon, 07 Dec 2026 11:28:41 +0000</pubDate>
             <link>https://github.com/Shaun-Z/power.notch/releases</link>
-            <sparkle:version>279</sparkle:version>
-            <sparkle:shortVersionString>0.2.2</sparkle:shortVersionString>
+            <sparkle:version>280</sparkle:version>
+            <sparkle:shortVersionString>0.2.3</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
             <description><![CDATA[## Summary
+- **Per-widget provider pinning (`055bb4a40`)**: Switch desktop widgets to `AppIntentConfiguration` with an optional `Provider` parameter (`Automatic` by default), scoping page and chart state per family + pinned provider so same-size widgets can pin different providers independently while keeping legacy keys for `Automatic` placements.
+- **Desktop Widget customization in Settings (`403cc342b`)**: Add a Desktop Widgets section in AI Usage settings to hide/reorder providers and toggle per-provider ring groups and per-currency balances; filtering runs app-side during widget payload sync with unchanged defaults when unconfigured.
+- **AI Usage settings declutter (`aac67ca3e`)**: Make settings sections collapsible with remembered state, use two-column live usage cards, jump `Configure` to the provider editor, show one row per provider with window tooltips in Desktop Widgets, and align credential fields in a grid.
 
-- Preserve the HUD replacement preference when macOS reports that Accessibility authorization has expired.
-- On startup, attempt one app-scoped reset when a new ad-hoc build at the same installation path has lost a previously observed grant.
-- Keep reauthorization manual, and resume the custom HUD when macOS reports that access has returned. Show how to remove the old entry manually if it remains.
-- Sync the Xcode project version metadata with v0.2.1.
-
-## Verification
-
-- Xcode Debug build and `git diff --check` passed.
-- A registered, isolated ad-hoc macOS app successfully reset its own Accessibility record with `tccutil`. The installed powerNotch authorization was not changed by the probe.
-- The first version with this change must observe an authorized HUD session before a later update can trigger cleanup. A full two-build upgrade and reauthorization is still pending.]]></description>
-            <enclosure url="https://github.com/Shaun-Z/power.notch/releases/download/v0.2.2/powerNotch.dmg" length="13864182" type="application/octet-stream" sparkle:edSignature="5DWIpIwhCUTddenpslyQkiGiaxmMI4I/KzJ54+esAqiG57PgUPEsb2aAoRJl/8gUi1M+oIYlX1PBtMiJv8CGDg=="/>
+## Notes
+- Same-size widgets left on `Automatic` (unconfigured `Provider`) still share family-level page/chart state because WidgetKit does not expose per-instance IDs; assigning distinct providers in Edit Widget isolates them.]]></description>
+            <enclosure url="https://github.com/Shaun-Z/power.notch/releases/download/v0.2.3/powerNotch.dmg" length="13945758" type="application/octet-stream" sparkle:edSignature="suOVEAQ2hHJd6pgDgTl3AzCmKrGg4m5q2Uwa6w1OFE3hvircR9JN1TA27NK5ffk/ooCUwmupsIVuhvYnKIHwBg=="/>
         </item>
     </channel>
 </rss>
