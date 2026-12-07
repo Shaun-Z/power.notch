@@ -3,7 +3,8 @@
 //  PowerNotchWidgets
 //
 //  Interactive Ring-Based Desktop Widgets for PowerNotch AI Usage.
-//  Supports .systemSmall, .systemMedium, and .systemLarge with per-provider page flipping.
+//  Supports .systemSmall, .systemMedium, and .systemLarge: a paging widget that flips between
+//  providers, and a single-provider widget whose provider is chosen per placement.
 //
 
 import AppIntents
@@ -15,49 +16,90 @@ import WidgetKit
 import AppKit
 #endif
 
-// MARK: - Timeline Entry & Provider
+// MARK: - Timeline Entries & Providers
 
 struct AIUsageWidgetEntry: TimelineEntry {
     let date: Date
     let payload: AIUsageWidgetPayload?
-    let isPlaceholder: Bool
-    let pinnedProviderID: String?
 }
 
-struct AIUsageTimelineProvider: AppIntentTimelineProvider {
+/// Timeline for the paging widget. It has no configuration, so macOS shows no "Edit Widget" item for it.
+struct AIUsageTimelineProvider: TimelineProvider {
     func placeholder(in context: Context) -> AIUsageWidgetEntry {
-        AIUsageWidgetEntry(date: Date(), payload: AIUsageWidgetPayload.sample, isPlaceholder: true, pinnedProviderID: nil)
+        AIUsageWidgetEntry(date: Date(), payload: AIUsageWidgetPayload.sample)
     }
 
-    func snapshot(for configuration: AIUsageWidgetConfigurationIntent, in context: Context) async -> AIUsageWidgetEntry {
+    func getSnapshot(in context: Context, completion: @escaping (AIUsageWidgetEntry) -> Void) {
         let payload = AIUsageWidgetStore.loadPayload()
-        return AIUsageWidgetEntry(
+        completion(AIUsageWidgetEntry(
             date: Date(),
-            payload: payload ?? (context.isPreview ? AIUsageWidgetPayload.sample : nil),
-            isPlaceholder: context.isPreview && payload == nil,
-            pinnedProviderID: configuration.provider?.id
-        )
+            payload: payload ?? (context.isPreview ? AIUsageWidgetPayload.sample : nil)
+        ))
     }
 
-    func timeline(for configuration: AIUsageWidgetConfigurationIntent, in context: Context) async -> Timeline<AIUsageWidgetEntry> {
+    func getTimeline(in context: Context, completion: @escaping (Timeline<AIUsageWidgetEntry>) -> Void) {
         let now = Date()
-        let entry = AIUsageWidgetEntry(
-            date: now, payload: AIUsageWidgetStore.loadPayload(), isPlaceholder: false,
-            pinnedProviderID: configuration.provider?.id
-        )
-        // Refresh periodically so relative reset countdowns ("2h 14m") stay accurate on the desktop.
-        let nextUpdate = Calendar.current.date(byAdding: .minute, value: 5, to: now) ?? now.addingTimeInterval(300)
-        return Timeline(entries: [entry], policy: .after(nextUpdate))
+        let entry = AIUsageWidgetEntry(date: now, payload: AIUsageWidgetStore.loadPayload())
+        completion(Timeline(entries: [entry], policy: .after(AIUsageWidgetTimelinePolicy.nextUpdate(after: now))))
     }
 }
 
-// MARK: - Widget Definition
+struct AIUsageSingleProviderWidgetEntry: TimelineEntry {
+    let date: Date
+    let payload: AIUsageWidgetPayload?
+    /// Provider chosen in "Edit Widget". `nil` means not chosen yet; the first provider is shown.
+    let configuredProviderID: String?
+
+    var selection: AIUsageWidgetSingleProviderSelection {
+        AIUsageWidgetSingleProviderSelection.resolve(
+            in: payload?.providers ?? [],
+            configuredProviderID: configuredProviderID
+        )
+    }
+}
+
+/// Timeline for the single-provider widget, configured per placement like the World Clock widget.
+struct AIUsageSingleProviderTimelineProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> AIUsageSingleProviderWidgetEntry {
+        AIUsageSingleProviderWidgetEntry(
+            date: Date(), payload: AIUsageWidgetPayload.sample, configuredProviderID: nil
+        )
+    }
+
+    func snapshot(for configuration: AIUsageSingleProviderConfigurationIntent, in context: Context) async -> AIUsageSingleProviderWidgetEntry {
+        let configuredProviderID = configuration.provider?.id
+        let sample = context.isPreview && configuredProviderID == nil ? AIUsageWidgetPayload.sample : nil
+        return AIUsageSingleProviderWidgetEntry(
+            date: Date(),
+            payload: AIUsageWidgetStore.loadPayload() ?? sample,
+            configuredProviderID: configuredProviderID
+        )
+    }
+
+    func timeline(for configuration: AIUsageSingleProviderConfigurationIntent, in context: Context) async -> Timeline<AIUsageSingleProviderWidgetEntry> {
+        let now = Date()
+        let entry = AIUsageSingleProviderWidgetEntry(
+            date: now, payload: AIUsageWidgetStore.loadPayload(),
+            configuredProviderID: configuration.provider?.id
+        )
+        return Timeline(entries: [entry], policy: .after(AIUsageWidgetTimelinePolicy.nextUpdate(after: now)))
+    }
+}
+
+private enum AIUsageWidgetTimelinePolicy {
+    /// Refresh periodically so relative reset countdowns ("2h 14m") stay accurate on the desktop.
+    static func nextUpdate(after now: Date) -> Date {
+        Calendar.current.date(byAdding: .minute, value: 5, to: now) ?? now.addingTimeInterval(300)
+    }
+}
+
+// MARK: - Widget Definitions
 
 struct PowerNotchAIUsageWidget: Widget {
     let kind: String = AIUsageWidgetConstants.widgetKind
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: AIUsageWidgetConfigurationIntent.self, provider: AIUsageTimelineProvider()) { entry in
+        StaticConfiguration(kind: kind, provider: AIUsageTimelineProvider()) { entry in
             AIUsageWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("AI Usage")
@@ -67,7 +109,34 @@ struct PowerNotchAIUsageWidget: Widget {
     }
 }
 
-// MARK: - Entry View
+struct PowerNotchAIUsageSingleProviderWidget: Widget {
+    let kind: String = AIUsageWidgetConstants.singleProviderWidgetKind
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(
+            kind: kind,
+            intent: AIUsageSingleProviderConfigurationIntent.self,
+            provider: AIUsageSingleProviderTimelineProvider()
+        ) { entry in
+            AIUsageSingleProviderWidgetEntryView(entry: entry)
+        }
+        .configurationDisplayName("AI Provider")
+        .description("Show one AI provider. Add several and choose a different provider for each in Edit Widget.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .contentMarginsDisabled()
+    }
+}
+
+private func widgetFamilyKey(_ family: WidgetFamily) -> String {
+    switch family {
+    case .systemSmall: return "small"
+    case .systemMedium: return "medium"
+    case .systemLarge: return "large"
+    default: return "other"
+    }
+}
+
+// MARK: - Entry Views
 
 struct AIUsageWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
@@ -76,63 +145,24 @@ struct AIUsageWidgetEntryView: View {
 
     let entry: AIUsageWidgetEntry
 
-    private var familyKey: String {
-        switch family {
-        case .systemSmall: return "small"
-        case .systemMedium: return "medium"
-        case .systemLarge: return "large"
-        default: return "other"
-        }
-    }
-
     var body: some View {
-        let scopeKey = AIUsageWidgetPageSelection.writeScope(familyKey: familyKey, pinnedProviderID: entry.pinnedProviderID)
+        // The paging widget is unconfigurable, so it always uses the Automatic (per-family) scope.
+        let scopeKey = widgetFamilyKey(family)
         let providers = entry.payload?.providers ?? []
         let resolved = AIUsageWidgetStore.resolvePage(in: providers, scopeKey: scopeKey)
-        let showRemaining = entry.payload?.showRemainingPercent ?? true
-        let updatedAt = resolved?.page.updatedAt ?? entry.payload?.updatedAt
-        let selectedChartMetric = AIUsageWidgetStore.selectedChartMetric(scopeKey: scopeKey)
-        let selectedChartRange = AIUsageWidgetStore.selectedChartRange(scopeKey: scopeKey)
 
         Group {
             if let resolved {
-                switch family {
-                case .systemSmall:
-                    SmallProviderPageView(
-                        page: resolved.page,
-                        allProviders: providers,
-                        pageIndex: resolved.index,
-                        totalPages: resolved.total,
-                        scopeKey: scopeKey,
-                        showRemaining: showRemaining,
-                        referenceDate: entry.date
-                    )
-                case .systemLarge:
-                    LargeProviderPageView(
-                        page: resolved.page,
-                        allProviders: providers,
-                        pageIndex: resolved.index,
-                        totalPages: resolved.total,
-                        scopeKey: scopeKey,
-                        showRemaining: showRemaining,
-                        selectedChartMetric: selectedChartMetric,
-                        selectedChartRange: selectedChartRange,
-                        selectedChartDeviceID: AIUsageWidgetStore.selectedChartDeviceID(scopeKey: scopeKey),
-                        updatedAt: updatedAt,
-                        referenceDate: entry.date
-                    )
-                default:
-                    MediumProviderPageView(
-                        page: resolved.page,
-                        allProviders: providers,
-                        pageIndex: resolved.index,
-                        totalPages: resolved.total,
-                        scopeKey: scopeKey,
-                        showRemaining: showRemaining,
-                        updatedAt: updatedAt,
-                        referenceDate: entry.date
-                    )
-                }
+                AIUsageProviderPageFamilyView(
+                    family: family,
+                    page: resolved.page,
+                    allProviders: providers,
+                    pageIndex: resolved.index,
+                    totalPages: resolved.total,
+                    scopeKey: scopeKey,
+                    payload: entry.payload,
+                    referenceDate: entry.date
+                )
             } else {
                 EmptyProvidersWidgetView(family: family)
             }
@@ -142,6 +172,115 @@ struct AIUsageWidgetEntryView: View {
                 accentColor: resolved?.page.accentColor ?? .accentColor,
                 renderingMode: renderingMode,
                 colorScheme: colorScheme
+            )
+        }
+    }
+}
+
+struct AIUsageSingleProviderWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var renderingMode
+    @Environment(\.colorScheme) private var colorScheme
+
+    let entry: AIUsageSingleProviderWidgetEntry
+
+    var body: some View {
+        let content = AIUsageSingleProviderWidgetContent(family: family, entry: entry, selection: entry.selection)
+        content
+            .containerBackground(for: .widget) {
+                WidgetAmbientBackground(
+                    accentColor: content.accentColor,
+                    renderingMode: renderingMode,
+                    colorScheme: colorScheme
+                )
+            }
+    }
+}
+
+private struct AIUsageSingleProviderWidgetContent: View {
+    let family: WidgetFamily
+    let entry: AIUsageSingleProviderWidgetEntry
+    let selection: AIUsageWidgetSingleProviderSelection
+
+    var accentColor: Color {
+        if case let .page(page) = selection { return page.accentColor }
+        return .accentColor
+    }
+
+    var body: some View {
+        switch selection {
+        case let .page(page):
+            AIUsageProviderPageFamilyView(
+                family: family,
+                page: page,
+                allProviders: [page],
+                pageIndex: 0,
+                totalPages: 1,
+                scopeKey: AIUsageWidgetSingleProviderSelection.scopeKey(
+                    familyKey: widgetFamilyKey(family), providerID: page.id
+                ),
+                payload: entry.payload,
+                referenceDate: entry.date
+            )
+        case .noProviders:
+            EmptyProvidersWidgetView(family: family)
+        case .unavailable:
+            UnavailableProviderWidgetView(family: family)
+        }
+    }
+}
+
+/// Renders one provider page at the current widget family. Paging controls only appear when `totalPages > 1`.
+private struct AIUsageProviderPageFamilyView: View {
+    let family: WidgetFamily
+    let page: AIUsageWidgetProviderPage
+    let allProviders: [AIUsageWidgetProviderPage]
+    let pageIndex: Int
+    let totalPages: Int
+    let scopeKey: String
+    let payload: AIUsageWidgetPayload?
+    let referenceDate: Date
+
+    var body: some View {
+        let showRemaining = payload?.showRemainingPercent ?? true
+        let updatedAt = page.updatedAt ?? payload?.updatedAt
+
+        switch family {
+        case .systemSmall:
+            SmallProviderPageView(
+                page: page,
+                allProviders: allProviders,
+                pageIndex: pageIndex,
+                totalPages: totalPages,
+                scopeKey: scopeKey,
+                showRemaining: showRemaining,
+                referenceDate: referenceDate
+            )
+        case .systemLarge:
+            LargeProviderPageView(
+                page: page,
+                allProviders: allProviders,
+                pageIndex: pageIndex,
+                totalPages: totalPages,
+                scopeKey: scopeKey,
+                showRemaining: showRemaining,
+                selectedChartMetric: AIUsageWidgetStore.selectedChartMetric(scopeKey: scopeKey),
+                selectedChartRange: AIUsageWidgetStore.selectedChartRange(scopeKey: scopeKey),
+                selectedChartDeviceID: AIUsageWidgetStore.selectedChartDeviceID(scopeKey: scopeKey),
+                updatedAt: updatedAt,
+                referenceDate: referenceDate
+            )
+        default:
+            MediumProviderPageView(
+                page: page,
+                allProviders: allProviders,
+                pageIndex: pageIndex,
+                totalPages: totalPages,
+                scopeKey: scopeKey,
+                showRemaining: showRemaining,
+                selectedChartRange: AIUsageWidgetStore.selectedChartRange(scopeKey: scopeKey),
+                updatedAt: updatedAt,
+                referenceDate: referenceDate
             )
         }
     }
@@ -379,6 +518,7 @@ private struct MediumProviderPageView: View {
     let totalPages: Int
     let scopeKey: String
     let showRemaining: Bool
+    let selectedChartRange: AIUsageChartRange
     let updatedAt: Date?
     let referenceDate: Date
 
@@ -517,36 +657,11 @@ private struct MediumProviderPageView: View {
                 }
                 .frame(maxHeight: .infinity)
             } else if let balance = page.balance {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(balance.periodLabel ?? "Available Balance")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.secondary)
-
-                    Text(balance.formattedRemaining)
-                        .font(.system(size: 30, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.primary)
-                        .contentTransition(.numericText())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.55)
-
-                    if let breakdown = balance.formattedBreakdown {
-                        Text(breakdown)
-                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    } else if let note = page.statusNote, !note.isEmpty {
-                        Text(note)
-                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.primary.opacity(0.05))
+                MediumBalanceTrendView(
+                    page: page,
+                    balance: balance,
+                    selectedRange: selectedChartRange,
+                    scopeKey: scopeKey
                 )
             } else {
                 ProviderEmptyDataView(page: page, compact: false)
@@ -588,6 +703,101 @@ private struct MediumProviderPageView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct MediumBalanceTrendView: View {
+    let page: AIUsageWidgetProviderPage
+    let balance: AIUsageWidgetBalance
+    let selectedRange: AIUsageChartRange
+    let scopeKey: String
+
+    var body: some View {
+        let metric = AIUsageChartMetric.mediumBalanceTrend
+        let device = AIUsageWidgetDeviceSelection.selectedDevice(
+            AIUsageWidgetStore.selectedChartDeviceID(scopeKey: scopeKey),
+            in: page.deviceHistories ?? []
+        )
+        let history = selectedRange.points(for: page, device: device)
+        let maxValue = metric.maximum(in: history)
+
+        if maxValue > 0 {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    rangeControl
+                    Spacer(minLength: 4)
+                    Text(balance.formattedRemaining)
+                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .truncationMode(.tail)
+                }
+
+                WidgetTrendChart(
+                    history: history,
+                    selectedMetric: metric,
+                    selectedRange: selectedRange,
+                    costCurrencySymbol: device == nil ? page.costCurrencySymbol : "≈$",
+                    seriesColor: widgetTrendColor(for: metric, page: page),
+                    maxValue: maxValue,
+                    minimumHeight: 44
+                )
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(0.045))
+            )
+        } else {
+            balanceCard
+        }
+    }
+
+    private var rangeControl: some View {
+        WidgetTrendRangeControl(selectedRange: selectedRange, accentColor: page.accentColor, scopeKey: scopeKey)
+    }
+
+    private var balanceCard: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(balance.periodLabel ?? "Available Balance")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                rangeControl
+            }
+
+            Text(balance.formattedRemaining)
+                .font(.system(size: 30, weight: .bold, design: .monospaced))
+                .foregroundStyle(.primary)
+                .contentTransition(.numericText())
+                .lineLimit(1)
+                .minimumScaleFactor(0.55)
+
+            if let breakdown = balance.formattedBreakdown {
+                Text(breakdown)
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            } else if let note = page.statusNote, !note.isEmpty {
+                Text(note)
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
     }
 }
 
@@ -992,41 +1202,13 @@ private struct LargeTrendCard: View {
         selectedDevice == nil ? page.costCurrencySymbol : "≈$"
     }
 
-    private struct IndexedPoint: Identifiable {
-        let id: String
-        let index: Double
-        let shortDateLabel: String
-        let value: Double
-    }
-
-    private func chartPoints(for history: [AIUsageWidgetDailyPoint]) -> [IndexedPoint] {
-        history.enumerated().map { idx, pt in
-            IndexedPoint(
-                // Older local-only payloads can contain the same key twice on a fall-back day.
-                id: pt.absoluteHourKey ?? "\(idx):\(pt.id)",
-                index: Double(idx),
-                shortDateLabel: pt.shortDateLabel,
-                value: selectedMetric.value(for: pt)
-            )
-        }
-    }
-
     private var activeSeriesColor: Color {
-        metricColor(for: selectedMetric)
-    }
-
-    private func metricColor(for metric: AIUsageChartMetric) -> Color {
-        switch metric {
-        case .tokens: return page.accentColor
-        case .cost: return Color(red: 0.96, green: 0.64, blue: 0.22)
-        case .requests: return page.baseInnerColor
-        }
+        widgetTrendColor(for: selectedMetric, page: page)
     }
 
     var body: some View {
         let history = selectedRange.points(for: page, device: selectedDevice)
-        let points = chartPoints(for: history)
-        let maxValue = points.map(\.value).max() ?? 0
+        let maxValue = selectedMetric.maximum(in: history)
         let hasData = maxValue > 0
 
         VStack(alignment: .leading, spacing: 6) {
@@ -1038,15 +1220,7 @@ private struct LargeTrendCard: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
 
-                    // Range pills: 1D needs hour buckets, 7D/30D slice the daily series.
-                    HStack(spacing: 1.5) {
-                        ForEach(AIUsageChartRange.allCases) { range in
-                            rangePill(range)
-                        }
-                    }
-                    .padding(1.5)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
-                    .fixedSize()
+                    WidgetTrendRangeControl(selectedRange: selectedRange, accentColor: page.accentColor, scopeKey: scopeKey)
                 }
                 .layoutPriority(1)
 
@@ -1065,7 +1239,14 @@ private struct LargeTrendCard: View {
             }
 
             if hasData {
-                trendChartView(points: points, maxValue: maxValue)
+                WidgetTrendChart(
+                    history: history,
+                    selectedMetric: selectedMetric,
+                    selectedRange: selectedRange,
+                    costCurrencySymbol: costCurrencySymbol,
+                    seriesColor: activeSeriesColor,
+                    maxValue: maxValue
+                )
             } else {
                 ZStack {
                     // Subtle flat baseline
@@ -1097,8 +1278,175 @@ private struct LargeTrendCard: View {
         )
     }
 
+    private var devicePill: some View {
+        let label = selectedDevice.map { $0.isLocal ? "This Mac" : $0.displayName } ?? "All devices"
+        let nextID = AIUsageWidgetDeviceSelection.nextDeviceID(after: selectedDevice?.deviceID, in: deviceHistories)
+        return Button(intent: AIUsageWidgetSelectChartDeviceIntent(deviceID: nextID, scopeKey: scopeKey)) {
+            HStack(spacing: 3) {
+                Text(label)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 6.5, weight: .semibold))
+            }
+            .font(.system(size: 8.5, weight: .medium, design: .rounded))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 3.5)
+            .background(Capsule().fill(Color.primary.opacity(0.08)))
+            .frame(maxWidth: 95, alignment: .trailing)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Trend device: \(label)")
+        .accessibilityHint("Switches to the next device")
+    }
+
     @ViewBuilder
-    private func trendChartView(points: [IndexedPoint], maxValue: Double) -> some View {
+    private func metricPill(for metric: AIUsageChartMetric, history: [AIUsageWidgetDailyPoint]) -> some View {
+        let isActive = metric == selectedMetric
+        let tint = widgetTrendColor(for: metric, page: page)
+        let totalText = formattedRangeTotal(for: metric, history: history)
+
+        Button(intent: AIUsageWidgetSelectChartMetricIntent(metric: metric, scopeKey: scopeKey)) {
+            HStack(spacing: 3) {
+                Circle()
+                    .fill(isActive ? tint : tint.opacity(0.55))
+                    .frame(width: 4.5, height: 4.5)
+                    .widgetAccentable()
+                Text(metric.shortLabel)
+                    .font(.system(size: 8.5, weight: isActive ? .semibold : .medium, design: .rounded))
+                    .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 2)
+                Text(totalText)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(isActive ? Color.primary : Color.primary.opacity(0.75))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.68)
+                    .layoutPriority(1)
+            }
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isActive ? tint.opacity(0.16) : Color.primary.opacity(0.05))
+                    .overlay {
+                        if isActive {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(tint.opacity(0.50), lineWidth: 0.85)
+                        }
+                    }
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Totals follow the selected range, so a 1D pill never advertises a 30-day number.
+    private func formattedRangeTotal(for metric: AIUsageChartMetric, history: [AIUsageWidgetDailyPoint]) -> String {
+        let total = metric.total(for: history)
+        switch metric {
+        case .tokens, .requests:
+            return total > 0 ? WidgetTrendChart.formatCompactCount(total) : "—"
+        case .cost:
+            return total > 0.0001 ? formatCompactCurrency(total, symbol: costCurrencySymbol) : "—"
+        }
+    }
+
+    private func formatCompactCurrency(_ value: Double, symbol: String) -> String {
+        if value >= 1000 {
+            return String(format: "%@%.1fK", symbol, value / 1000)
+        } else if value >= 100 {
+            return String(format: "%@%.0f", symbol, value)
+        } else if value >= 10 {
+            return String(format: "%@%.1f", symbol, value)
+        } else if value >= 0.01 {
+            return String(format: "%@%.2f", symbol, value)
+        }
+        return String(format: "%@0", symbol)
+    }
+}
+
+// MARK: - Shared Widget Trend
+
+private func widgetTrendColor(for metric: AIUsageChartMetric, page: AIUsageWidgetProviderPage) -> Color {
+    switch metric {
+    case .tokens: return page.accentColor
+    case .cost: return Color(red: 0.96, green: 0.64, blue: 0.22)
+    case .requests: return page.baseInnerColor
+    }
+}
+
+private struct WidgetTrendRangeControl: View {
+    let selectedRange: AIUsageChartRange
+    let accentColor: Color
+    let scopeKey: String
+
+    var body: some View {
+        HStack(spacing: 1.5) {
+            ForEach(AIUsageChartRange.allCases) { range in
+                rangePill(range)
+            }
+        }
+        .padding(1.5)
+        .background(Capsule().fill(Color.primary.opacity(0.06)))
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private func rangePill(_ range: AIUsageChartRange) -> some View {
+        let isActive = range == selectedRange
+        Button(intent: AIUsageWidgetSelectChartRangeIntent(range: range, scopeKey: scopeKey)) {
+            Text(range.shortLabel)
+                .font(.system(size: 8.5, weight: isActive ? .bold : .medium, design: .rounded))
+                .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                .padding(.horizontal, 5.5)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule()
+                        .fill(isActive ? accentColor.opacity(0.24) : Color.clear)
+                        .overlay {
+                            if isActive {
+                                Capsule().strokeBorder(accentColor.opacity(0.5), lineWidth: 0.6)
+                            }
+                        }
+                )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct WidgetTrendChart: View {
+    let history: [AIUsageWidgetDailyPoint]
+    let selectedMetric: AIUsageChartMetric
+    let selectedRange: AIUsageChartRange
+    let costCurrencySymbol: String
+    let seriesColor: Color
+    let maxValue: Double
+    var minimumHeight: CGFloat = 56
+
+    private struct IndexedPoint: Identifiable {
+        let id: String
+        let index: Double
+        let shortDateLabel: String
+        let value: Double
+    }
+
+    private func chartPoints(for history: [AIUsageWidgetDailyPoint]) -> [IndexedPoint] {
+        history.enumerated().map { idx, pt in
+            IndexedPoint(
+                // Older local-only payloads can contain the same key twice on a fall-back day.
+                id: pt.absoluteHourKey ?? "\(idx):\(pt.id)",
+                index: Double(idx),
+                shortDateLabel: pt.shortDateLabel,
+                value: selectedMetric.value(for: pt)
+            )
+        }
+    }
+
+    var body: some View {
+        let points = chartPoints(for: history)
         let yUpper = niceUpperBound(maxValue)
         let midIndex = points.count / 2
         let lastIndex = max(0, points.count - 1)
@@ -1108,7 +1456,6 @@ private struct LargeTrendCard: View {
             return [0, midIndex, lastIndex]
         }()
         let seriesLabel = selectedMetric.shortLabel
-        let seriesColor = activeSeriesColor
         GeometryReader { proxy in
             let yTickValues: [Double] = proxy.size.height >= 64 ? [0, yUpper * 0.5, yUpper] : [0, yUpper]
             // A ratio mark can collapse on a continuous axis. Leave room for the trailing labels.
@@ -1170,112 +1517,14 @@ private struct LargeTrendCard: View {
             .padding(.top, 2)
             .widgetAccentable()
         }
-        .frame(minHeight: 56, maxHeight: .infinity)
-    }
-
-    private var devicePill: some View {
-        let label = selectedDevice.map { $0.isLocal ? "This Mac" : $0.displayName } ?? "All devices"
-        let nextID = AIUsageWidgetDeviceSelection.nextDeviceID(after: selectedDevice?.deviceID, in: deviceHistories)
-        return Button(intent: AIUsageWidgetSelectChartDeviceIntent(deviceID: nextID, scopeKey: scopeKey)) {
-            HStack(spacing: 3) {
-                Text(label)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 6.5, weight: .semibold))
-            }
-            .font(.system(size: 8.5, weight: .medium, design: .rounded))
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 5.5)
-            .padding(.vertical, 3.5)
-            .background(Capsule().fill(Color.primary.opacity(0.08)))
-            .frame(maxWidth: 95, alignment: .trailing)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Trend device: \(label)")
-        .accessibilityHint("Switches to the next device")
-    }
-
-    @ViewBuilder
-    private func rangePill(_ range: AIUsageChartRange) -> some View {
-        let isActive = range == selectedRange
-        Button(intent: AIUsageWidgetSelectChartRangeIntent(range: range, scopeKey: scopeKey)) {
-            Text(range.shortLabel)
-                .font(.system(size: 8.5, weight: isActive ? .bold : .medium, design: .rounded))
-                .foregroundStyle(isActive ? Color.primary : Color.secondary)
-                .padding(.horizontal, 5.5)
-                .padding(.vertical, 2)
-                .background(
-                    Capsule()
-                        .fill(isActive ? page.accentColor.opacity(0.24) : Color.clear)
-                        .overlay {
-                            if isActive {
-                                Capsule().strokeBorder(page.accentColor.opacity(0.5), lineWidth: 0.6)
-                            }
-                        }
-                )
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func metricPill(for metric: AIUsageChartMetric, history: [AIUsageWidgetDailyPoint]) -> some View {
-        let isActive = metric == selectedMetric
-        let tint = metricColor(for: metric)
-        let totalText = formattedRangeTotal(for: metric, history: history)
-
-        Button(intent: AIUsageWidgetSelectChartMetricIntent(metric: metric, scopeKey: scopeKey)) {
-            HStack(spacing: 3) {
-                Circle()
-                    .fill(isActive ? tint : tint.opacity(0.55))
-                    .frame(width: 4.5, height: 4.5)
-                    .widgetAccentable()
-                Text(metric.shortLabel)
-                    .font(.system(size: 8.5, weight: isActive ? .semibold : .medium, design: .rounded))
-                    .foregroundStyle(isActive ? Color.primary : Color.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Spacer(minLength: 2)
-                Text(totalText)
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(isActive ? Color.primary : Color.primary.opacity(0.75))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.68)
-                    .layoutPriority(1)
-            }
-            .padding(.horizontal, 6.5)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isActive ? tint.opacity(0.16) : Color.primary.opacity(0.05))
-                    .overlay {
-                        if isActive {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(tint.opacity(0.50), lineWidth: 0.85)
-                        }
-                    }
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// Totals follow the selected range, so a 1D pill never advertises a 30-day number.
-    private func formattedRangeTotal(for metric: AIUsageChartMetric, history: [AIUsageWidgetDailyPoint]) -> String {
-        let total = metric.total(for: history)
-        switch metric {
-        case .tokens, .requests:
-            return total > 0 ? formatCompactCount(total) : "—"
-        case .cost:
-            return total > 0.0001 ? formatCompactCurrency(total, symbol: costCurrencySymbol) : "—"
-        }
+        .frame(minHeight: minimumHeight, maxHeight: .infinity)
     }
 
     private func formatAxisValue(_ value: Double, for metric: AIUsageChartMetric) -> String {
         if value <= 0 { return "0" }
         switch metric {
         case .tokens, .requests:
-            return formatCompactCount(value)
+            return Self.formatCompactCount(value)
         case .cost:
             return formatAxisCurrency(value, symbol: costCurrencySymbol)
         }
@@ -1304,7 +1553,7 @@ private struct LargeTrendCard: View {
         return "\(symbol)0"
     }
 
-    private func formatCompactCount(_ value: Double) -> String {
+    static func formatCompactCount(_ value: Double) -> String {
         if value >= 1_000_000_000 {
             return String(format: "%.1fB", value / 1_000_000_000)
         } else if value >= 1_000_000 {
@@ -1315,19 +1564,6 @@ private struct LargeTrendCard: View {
             return k >= 100 ? String(format: "%.0fK", k) : String(format: "%.1fK", k)
         }
         return "\(Int(value.rounded()))"
-    }
-
-    private func formatCompactCurrency(_ value: Double, symbol: String) -> String {
-        if value >= 1000 {
-            return String(format: "%@%.1fK", symbol, value / 1000)
-        } else if value >= 100 {
-            return String(format: "%@%.0f", symbol, value)
-        } else if value >= 10 {
-            return String(format: "%@%.1f", symbol, value)
-        } else if value >= 0.01 {
-            return String(format: "%@%.2f", symbol, value)
-        }
-        return String(format: "%@0", symbol)
     }
 
     private func niceUpperBound(_ maxValue: Double) -> Double {
@@ -1703,6 +1939,33 @@ private struct EmptyProvidersWidgetView: View {
     }
 }
 
+/// Shown when the provider chosen in "Edit Widget" is no longer enabled or synced.
+private struct UnavailableProviderWidgetView: View {
+    let family: WidgetFamily
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "questionmark.circle")
+                .font(.system(size: family == .systemSmall ? 22 : 26, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            Text("Provider Unavailable")
+                .font(.system(size: family == .systemSmall ? 12 : 14, weight: .bold, design: .rounded))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+
+            Text("Choose a provider in Edit Widget.")
+                .font(.system(size: family == .systemSmall ? 9.5 : 11, weight: .medium, design: .rounded))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 private enum RelativeTimeFormatter {
     static func short(from date: Date, now: Date) -> String {
         let sec = max(0, Int(now.timeIntervalSince(date)))
@@ -1744,13 +2007,13 @@ private enum AIUsageWidgetPreviewFixtures {
         }
     }
 
-    static func makeHourlyHistory(referenceDate: Date) -> [AIUsageWidgetDailyPoint] {
+    static func makeHourlyHistory(referenceDate: Date, hasSpend: Bool = true) -> [AIUsageWidgetDailyPoint] {
         AIUsageTrendWindow.absoluteHourKeys(now: referenceDate).enumerated().map { idx, key in
             let wave = max(0.05, 0.45 + 0.4 * sin(Double(idx) * 0.42))
             return AIUsageWidgetDailyPoint(
                 dayKey: key,
                 tokens: Int64((1_800_000 * wave).rounded()),
-                cost: (1.9 * wave * 100).rounded() / 100,
+                cost: hasSpend ? (1.9 * wave * 100).rounded() / 100 : 0,
                 requests: max(1, Int((42 * wave).rounded()))
             )
         }
@@ -2011,7 +2274,19 @@ private enum AIUsageWidgetPreviewFixtures {
             costCurrencySymbol: "$"
         )
 
-        let balanceOnly = AIUsageWidgetProviderPage(
+        return [ag2Pool, claude1Pool, ag3Pool, fourPool, makeBalanceProvider(now: now)]
+    }
+
+    static func makeBalanceProvider(
+        now: Date,
+        longBalance: Bool = false,
+        hasHourlyTrend: Bool = true,
+        hasSpend: Bool = true
+    ) -> AIUsageWidgetProviderPage {
+        let dailyValues: [(tokens: Int64, cost: Double, requests: Int)] = [
+            (4_500_000, 1.85, 45), (8_200_000, 3.40, 82), (2_100_000, 0.92, 24), (6_000_000, 2.55, 63)
+        ]
+        return AIUsageWidgetProviderPage(
             id: "openrouter",
             displayName: "OpenRouter",
             shortName: "OpenRouter",
@@ -2031,25 +2306,23 @@ private enum AIUsageWidgetPreviewFixtures {
             updatedAt: now,
             ringGroups: [],
             balance: AIUsageWidgetBalance(
-                currency: "USD",
-                remaining: 42.85,
-                usedThisPeriod: 17.15,
-                limit: 60.00,
+                currency: longBalance ? "CNY" : "USD",
+                remaining: longBalance ? 12_345.67 : 42.85,
+                usedThisPeriod: longBalance ? nil : 17.15,
+                limit: longBalance ? nil : 60.00,
                 periodLabel: "Prepaid Wallet",
-                formattedRemaining: "$42.85",
-                compactFormattedRemaining: "$42.9",
-                formattedBreakdown: "$17.15 used · $60.00 cap"
+                formattedRemaining: longBalance ? "¥12,345.67" : "$42.85",
+                compactFormattedRemaining: longBalance ? "¥12.3K" : "$42.9",
+                formattedBreakdown: longBalance ? nil : "$17.15 used · $60.00 cap"
             ),
             dailyHistory: makeDailyHistory(
                 days: 30,
                 referenceDate: now,
-                values: [(4_500_000, 1.85, 45), (8_200_000, 3.40, 82), (2_100_000, 0.92, 24), (6_000_000, 2.55, 63)]
+                values: dailyValues.map { ($0.tokens, hasSpend ? $0.cost : 0, $0.requests) }
             ),
-            hourlyHistory: makeHourlyHistory(referenceDate: now),
-            costCurrencySymbol: "$"
+            hourlyHistory: hasHourlyTrend ? makeHourlyHistory(referenceDate: now, hasSpend: hasSpend) : [],
+            costCurrencySymbol: longBalance ? "¥" : "$"
         )
-
-        return [ag2Pool, claude1Pool, ag3Pool, fourPool, balanceOnly]
     }
 
     static func makeLargePayload(now: Date = baseDate) -> AIUsageWidgetPayload {
@@ -2297,6 +2570,7 @@ private func makeLargePreviewCard(
                 totalPages: providers.count,
                 scopeKey: "medium",
                 showRemaining: true,
+                selectedChartRange: .month,
                 updatedAt: now,
                 referenceDate: now
             )
@@ -2319,6 +2593,70 @@ private func makeLargePreviewCard(
 
 #if WIDGET_PREVIEW_HOST
 @MainActor
+func renderMediumBalancePreviews(to directory: URL) throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let date = AIUsageWidgetPreviewFixtures.baseDate
+    let providers = AIUsageWidgetPreviewFixtures.makeProviders(now: date)
+    guard let balance = providers.first(where: { $0.id == "openrouter" }),
+          let ring = providers.first(where: { $0.id == "antigravity" }) else {
+        throw CocoaError(.fileReadCorruptFile)
+    }
+    let longBalance = AIUsageWidgetPreviewFixtures.makeBalanceProvider(now: date, longBalance: true)
+    let noHourlyTrend = AIUsageWidgetPreviewFixtures.makeBalanceProvider(now: date, hasHourlyTrend: false)
+    let zeroSpend = AIUsageWidgetPreviewFixtures.makeBalanceProvider(now: date, hasSpend: false)
+    let scenarios: [(name: String, page: AIUsageWidgetProviderPage, range: AIUsageChartRange, paging: Bool)] = [
+        ("medium-balance-1d", balance, .day, false),
+        ("medium-balance-7d", balance, .week, false),
+        ("medium-balance-30d", balance, .month, true),
+        ("medium-long-balance", longBalance, .week, false),
+        ("medium-no-trend", noHourlyTrend, .day, false),
+        ("medium-zero-spend", zeroSpend, .week, false),
+        ("medium-ring-regression", ring, .month, false)
+    ]
+    for scenario in scenarios {
+        let pages = scenario.paging ? [scenario.page, ring] : [scenario.page]
+        let scopeKey = scenario.paging ? "medium" : AIUsageWidgetSingleProviderSelection.scopeKey(
+            familyKey: "medium", providerID: scenario.page.id
+        )
+        let card = WidgetCanvasCard(accentColor: scenario.page.accentColor, width: 328, height: 158) {
+            MediumProviderPageView(
+                page: scenario.page,
+                allProviders: pages,
+                pageIndex: 0,
+                totalPages: pages.count,
+                scopeKey: scopeKey,
+                showRemaining: true,
+                selectedChartRange: scenario.range,
+                updatedAt: scenario.page.updatedAt,
+                referenceDate: date
+            )
+        }
+        try writeWidgetPreviewPNG(card, to: directory.appendingPathComponent(scenario.name + ".png"))
+    }
+}
+
+@MainActor
+func renderSingleProviderPreviews(to directory: URL) throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let date = AIUsageWidgetPreviewFixtures.baseDate
+    let payload = AIUsageWidgetPreviewFixtures.makeLargePayload(now: date)
+    let scenarios: [(name: String, family: WidgetFamily, id: String, width: CGFloat, height: CGFloat)] = [
+        ("small", .systemSmall, "claude", 158, 158),
+        ("medium", .systemMedium, "antigravity", 328, 158),
+        ("large", .systemLarge, "antigravity", 328, 326),
+        ("unavailable", .systemSmall, "missing-provider", 158, 158)
+    ]
+    for scenario in scenarios {
+        let entry = AIUsageSingleProviderWidgetEntry(date: date, payload: payload, configuredProviderID: scenario.id)
+        let content = AIUsageSingleProviderWidgetContent(family: scenario.family, entry: entry, selection: entry.selection)
+        let card = WidgetCanvasCard(accentColor: content.accentColor, width: scenario.width, height: scenario.height) {
+            content
+        }
+        try writeWidgetPreviewPNG(card, to: directory.appendingPathComponent(scenario.name + ".png"))
+    }
+}
+
+@MainActor
 func renderLargeTrendPreviews(to directory: URL) throws {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let scenarios: [(name: String, index: Int, metric: AIUsageChartMetric, range: AIUsageChartRange, deviceID: String?)] = [
@@ -2330,18 +2668,24 @@ func renderLargeTrendPreviews(to directory: URL) throws {
         ("spend-7d-no-devices", 1, .cost, .week, nil)
     ]
     for scenario in scenarios {
-        let renderer = ImageRenderer(content: makeLargePreviewCard(
+        let card = makeLargePreviewCard(
             providerIndex: scenario.index, pageIndex: scenario.index, metric: scenario.metric,
             range: scenario.range, selectedDeviceID: scenario.deviceID,
             peerDisplayName: "Shaun's MacBook Pro", outerPadding: 0
-        ))
-        renderer.scale = 2
-        guard let image = renderer.cgImage,
-              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        try png.write(to: directory.appendingPathComponent(scenario.name + ".png"), options: .atomic)
+        )
+        try writeWidgetPreviewPNG(card, to: directory.appendingPathComponent(scenario.name + ".png"))
     }
+}
+
+@MainActor
+private func writeWidgetPreviewPNG(_ content: some View, to url: URL) throws {
+    let renderer = ImageRenderer(content: content)
+    renderer.scale = 2
+    guard let image = renderer.cgImage,
+          let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    try png.write(to: url, options: .atomic)
 }
 
 struct PowerNotchWidgetsPreviewGalleryView: View {
@@ -2525,6 +2869,7 @@ struct PowerNotchWidgetsPreviewGalleryView: View {
                                         totalPages: mediumResolved.total,
                                         scopeKey: "medium",
                                         showRemaining: effectiveShowRemaining,
+                                        selectedChartRange: AIUsageWidgetStore.selectedChartRange(scopeKey: "medium"),
                                         updatedAt: mediumResolved.page.updatedAt ?? payload?.updatedAt,
                                         referenceDate: referenceDate
                                     )

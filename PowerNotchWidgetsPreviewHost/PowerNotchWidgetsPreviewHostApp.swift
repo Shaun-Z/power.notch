@@ -12,9 +12,15 @@ import SwiftUI
 struct PowerNotchWidgetsPreviewHostApp: App {
     init() {
         let arguments = CommandLine.arguments
-        if let index = arguments.firstIndex(of: "--render-trend-previews"), index + 1 < arguments.count {
+        let renderCommands: [(String, @MainActor (URL) throws -> Void)] = [
+            ("--render-medium-balance-previews", renderMediumBalancePreviews),
+            ("--render-single-provider-previews", renderSingleProviderPreviews),
+            ("--render-trend-previews", renderLargeTrendPreviews)
+        ]
+        for (flag, render) in renderCommands {
+            guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else { continue }
             do {
-                try renderLargeTrendPreviews(to: URL(fileURLWithPath: arguments[index + 1], isDirectory: true))
+                try render(URL(fileURLWithPath: arguments[index + 1], isDirectory: true))
                 exit(EXIT_SUCCESS)
             } catch {
                 fputs("Could not render widget previews: \(error)\n", stderr)
