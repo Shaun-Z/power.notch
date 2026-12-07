@@ -912,6 +912,110 @@ enum AIUsageWidgetDeviceSelection {
     }
 }
 
+struct AIUsageWidgetContentSettings: Codable, Equatable, Sendable {
+    var providerOrder: [String]
+    var hiddenProviderIDs: Set<String>
+    var hiddenItemIDsByProvider: [String: Set<String>]
+
+    init(
+        providerOrder: [String] = [],
+        hiddenProviderIDs: Set<String> = [],
+        hiddenItemIDsByProvider: [String: Set<String>] = [:]
+    ) {
+        self.providerOrder = providerOrder
+        self.hiddenProviderIDs = hiddenProviderIDs
+        self.hiddenItemIDsByProvider = hiddenItemIDsByProvider
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case providerOrder, hiddenProviderIDs, hiddenItemIDsByProvider
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        providerOrder = try values.decodeIfPresent([String].self, forKey: .providerOrder) ?? []
+        hiddenProviderIDs = try values.decodeIfPresent(Set<String>.self, forKey: .hiddenProviderIDs) ?? []
+        hiddenItemIDsByProvider = try values.decodeIfPresent([String: Set<String>].self, forKey: .hiddenItemIDsByProvider) ?? [:]
+    }
+
+    static func decode(_ data: Data?) -> Self {
+        guard let data, let settings = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+        return settings
+    }
+
+    static func balanceItemID(currency: String) -> String {
+        "balance:\(AIUsageCost.normalizedCurrency(currency))"
+    }
+
+    func orderedProviderIDs(enabledProviderIDs: [String]) -> [String] {
+        let enabled = Set(enabledProviderIDs)
+        var seen = Set<String>()
+        return (providerOrder + enabledProviderIDs).filter { enabled.contains($0) && seen.insert($0).inserted }
+    }
+
+    mutating func reorderProviderIDs(_ reorderedIDs: [String], enabledProviderIDs: [String]) {
+        let enabled = Set(enabledProviderIDs)
+        var seen = Set<String>()
+        let allIDs = (providerOrder + enabledProviderIDs).filter { seen.insert($0).inserted }
+        seen.removeAll()
+        var replacements = (reorderedIDs + allIDs).filter { enabled.contains($0) && seen.insert($0).inserted }.makeIterator()
+        // Change only enabled slots so a dormant provider can return to its saved position.
+        providerOrder = allIDs.map { id in enabled.contains(id) ? (replacements.next() ?? id) : id }
+    }
+
+    func visibleProviderIDs(enabledProviderIDs: [String]) -> [String] {
+        let visible = orderedProviderIDs(enabledProviderIDs: enabledProviderIDs).filter { !hiddenProviderIDs.contains($0) }
+        return visible.isEmpty ? enabledProviderIDs : visible
+    }
+
+    mutating func setProviderVisibility(_ show: Bool, providerID: String, enabledProviderIDs: [String]) {
+        let enabled = Set(enabledProviderIDs)
+        let visible = Set(visibleProviderIDs(enabledProviderIDs: enabledProviderIDs))
+        guard enabled.contains(providerID), visible.contains(providerID) != show,
+              show || visible.count > 1 else { return }
+
+        hiddenProviderIDs.subtract(enabled)
+        hiddenProviderIDs.formUnion(enabled.subtracting(visible))
+        if show { hiddenProviderIDs.remove(providerID) } else { hiddenProviderIDs.insert(providerID) }
+    }
+
+    func visibleItemIDs(providerID: String, itemIDs: [String], keepOne: Bool = true) -> [String] {
+        let hidden = hiddenItemIDsByProvider[providerID] ?? []
+        let visible = itemIDs.filter { !hidden.contains($0) }
+        return keepOne && visible.isEmpty ? itemIDs : visible
+    }
+
+    mutating func setItemVisibility(
+        _ show: Bool, itemID: String, providerID: String, itemIDs: [String], providerVisible: Bool
+    ) {
+        let items = Set(itemIDs)
+        let visible = Set(visibleItemIDs(providerID: providerID, itemIDs: itemIDs, keepOne: providerVisible))
+        guard items.contains(itemID), visible.contains(itemID) != show,
+              show || !providerVisible || visible.count > 1 else { return }
+
+        var hidden = (hiddenItemIDsByProvider[providerID] ?? []).subtracting(items)
+        hidden.formUnion(items.subtracting(visible))
+        if show { hidden.remove(itemID) } else { hidden.insert(itemID) }
+        hiddenItemIDsByProvider[providerID] = hidden.isEmpty ? nil : hidden
+    }
+
+    func filter(pages: [AIUsageWidgetProviderPage]) -> [AIUsageWidgetProviderPage] {
+        guard self != Self(), !pages.allSatisfy({ hiddenProviderIDs.contains($0.id) }) else { return pages }
+        let byID = Dictionary(pages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return visibleProviderIDs(enabledProviderIDs: pages.map(\.id)).compactMap { id in
+            guard let page = byID[id] else { return nil }
+            guard let hidden = hiddenItemIDsByProvider[id], !hidden.isEmpty else { return page }
+            let balanceID = page.balance.map { Self.balanceItemID(currency: $0.currency) }
+            let itemIDs = page.ringGroups.map(\.id) + (balanceID.map { [$0] } ?? [])
+            let visible = Set(visibleItemIDs(providerID: id, itemIDs: itemIDs))
+            return page.withWidgetContent(
+                ringGroups: page.ringGroups.filter { visible.contains($0.id) },
+                balance: balanceID.map { visible.contains($0) } == true ? page.balance : nil
+            )
+        }
+    }
+}
+
 struct AIUsageWidgetProviderPage: Codable, Identifiable, Sendable, Equatable {
     let id: String
     let displayName: String
@@ -930,14 +1034,21 @@ struct AIUsageWidgetProviderPage: Codable, Identifiable, Sendable, Equatable {
     let statusNote: String?
     let errorMessage: String?
     let updatedAt: Date?
-    let ringGroups: [AIUsageWidgetRingGroup]
-    let balance: AIUsageWidgetBalance?
+    private(set) var ringGroups: [AIUsageWidgetRingGroup]
+    private(set) var balance: AIUsageWidgetBalance?
     let dailyHistory: [AIUsageWidgetDailyPoint]
     /// Last 24 hours, bucketed by hour, for the 1-day trend. Wallet balances are sampled per
     /// refresh, so these buckets come from usage logs only.
     let hourlyHistory: [AIUsageWidgetDailyPoint]
     let costCurrencySymbol: String
     let deviceHistories: [AIUsageWidgetDeviceHistory]?
+
+    fileprivate func withWidgetContent(ringGroups: [AIUsageWidgetRingGroup], balance: AIUsageWidgetBalance?) -> Self {
+        var page = self
+        page.ringGroups = ringGroups
+        page.balance = balance
+        return page
+    }
 
     init(
         id: String,

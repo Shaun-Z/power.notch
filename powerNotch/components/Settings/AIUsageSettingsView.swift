@@ -19,6 +19,7 @@ struct AIUsageSettingsView: View {
     @Default(.aiUsageHideAccountEmails) private var aiUsageHideAccountEmails
     @Default(.aiUsageAllowExternalKeychain) private var aiUsageAllowExternalKeychain
     @Default(.aiUsageEnabledProviders) private var enabledProvidersRaw
+    @Default(.aiUsageWidgetContentSettingsData) private var widgetContentSettingsData
 
     @State private var expandedProvider: AIProviderID?
     @State private var editingMachine: AIUsageRemoteMachine?
@@ -65,6 +66,8 @@ struct AIUsageSettingsView: View {
             } header: {
                 Text("Display & Refresh")
             }
+
+            desktopWidgetsSection
 
             // MARK: - Multi-Machine Trends
             multiMachineTrendsSection
@@ -189,6 +192,109 @@ struct AIUsageSettingsView: View {
                 }
             }
         }
+    }
+
+    private var desktopWidgetsSection: some View {
+        let enabledIDs = usageManager.enabledProviders.map(\.rawValue)
+        let settings = AIUsageWidgetContentSettings.decode(widgetContentSettingsData)
+        let ordered = settings.orderedProviderIDs(enabledProviderIDs: enabledIDs)
+        let visible = Set(settings.visibleProviderIDs(enabledProviderIDs: enabledIDs))
+        let providers = ordered.compactMap(AIProviderID.init(rawValue:))
+
+        return Section {
+            if providers.isEmpty {
+                Text("Enable a provider to customize desktop widgets.")
+                    .foregroundStyle(.secondary)
+            } else {
+                List {
+                    ForEach(providers) { provider in
+                        let id = provider.rawValue
+                        let isVisible = visible.contains(id)
+                        let isLast = isVisible && visible.count == 1
+                        Toggle(provider.displayName, isOn: Binding(get: { isVisible }, set: { show in
+                            updateWidgetContentSettings { settings in
+                                settings.setProviderVisibility(show, providerID: id, enabledProviderIDs: enabledIDs)
+                            }
+                        }))
+                        .disabled(isLast)
+                        .help(isLast ? "Keep at least one provider visible." : "Show this provider in desktop widgets.")
+                    }
+                    .onMove { offsets, destination in
+                        var reordered = ordered
+                        reordered.move(fromOffsets: offsets, toOffset: destination)
+                        updateWidgetContentSettings { $0.reorderProviderIDs(reordered, enabledProviderIDs: enabledIDs) }
+                    }
+                }
+                .listStyle(.plain)
+                .frame(height: CGFloat(providers.count) * 32 + 8)
+
+                ForEach(providers) { provider in
+                    widgetProviderItems(provider, settings: settings, providerVisible: visible.contains(provider.rawValue))
+                }
+            }
+        } header: {
+            Text("Desktop Widgets")
+        } footer: {
+            if !providers.isEmpty {
+                Text("Drag providers to change their widget order. Expand a provider to choose its rings and balance.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func widgetProviderItems(
+        _ provider: AIProviderID, settings: AIUsageWidgetContentSettings, providerVisible: Bool
+    ) -> some View {
+        let snapshot = usageManager.snapshots[provider]
+        let groups = AIUsageRingGroup.build(from: snapshot?.windows ?? [])
+        let balanceCurrency = snapshot?.balance.map { AIUsageCost.normalizedCurrency($0.currency) }
+        let balanceID = balanceCurrency.map { AIUsageWidgetContentSettings.balanceItemID(currency: $0) }
+        let ids = groups.map(\.id) + (balanceID.map { [$0] } ?? [])
+        let providerID = provider.rawValue
+        let visible = Set(settings.visibleItemIDs(providerID: providerID, itemIDs: ids, keepOne: providerVisible))
+
+        if !ids.isEmpty {
+            DisclosureGroup(provider.displayName) {
+                ForEach(groups) { group in
+                    widgetItemToggle(Text(group.label), id: group.id, providerID: providerID,
+                                     itemIDs: ids, visible: visible, providerVisible: providerVisible)
+                }
+                if let balanceID, let balanceCurrency {
+                    widgetItemToggle(Text("Balance (\(balanceCurrency))"), id: balanceID, providerID: providerID,
+                                     itemIDs: ids, visible: visible, providerVisible: providerVisible)
+                }
+            }
+        }
+    }
+
+    private func widgetItemToggle(
+        _ label: Text, id: String, providerID: String, itemIDs: [String], visible: Set<String>, providerVisible: Bool
+    ) -> some View {
+        let isVisible = visible.contains(id)
+        let isLast = providerVisible && isVisible && visible.count == 1
+        return Toggle(isOn: Binding(get: { isVisible }, set: { show in
+            updateWidgetContentSettings { settings in
+                let enabledIDs = usageManager.enabledProviders.map(\.rawValue)
+                let isProviderVisible = settings.visibleProviderIDs(enabledProviderIDs: enabledIDs).contains(providerID)
+                settings.setItemVisibility(
+                    show, itemID: id, providerID: providerID, itemIDs: itemIDs, providerVisible: isProviderVisible
+                )
+            }
+        })) {
+            label
+        }
+        .disabled(isLast)
+        .help(isLast ? "Keep at least one ring or balance visible for this provider." : "Show this item in desktop widgets.")
+    }
+
+    private func updateWidgetContentSettings(_ update: (inout AIUsageWidgetContentSettings) -> Void) {
+        let previous = AIUsageWidgetContentSettings.decode(widgetContentSettingsData)
+        var updated = previous
+        update(&updated)
+        guard updated != previous, let data = try? JSONEncoder().encode(updated) else { return }
+        widgetContentSettingsData = data
     }
 
     private var multiMachineTrendsSection: some View {

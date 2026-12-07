@@ -167,7 +167,8 @@ enum AIUsageWidgetSync {
         hourlyHistories: [AIProviderID: [AIUsageWidgetDailyPoint]] = [:],
         deviceHistories: [AIProviderID: [AIUsageWidgetDeviceHistory]] = [:],
         showRemainingPercent: Bool,
-        hideAccountEmails: Bool
+        hideAccountEmails: Bool,
+        contentSettings: AIUsageWidgetContentSettings
     ) {
         let timeZone = TimeZone.current
         let opaqueIDSalt: String? = {
@@ -274,7 +275,7 @@ enum AIUsageWidgetSync {
             updatedAt: Date(),
             showRemainingPercent: showRemainingPercent,
             hideAccountEmails: hideAccountEmails,
-            providers: pages
+            providers: contentSettings.filter(pages: pages)
         )
 
         guard let fileURL = containerFileURL() else {
