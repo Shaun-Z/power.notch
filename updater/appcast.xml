@@ -3,28 +3,34 @@
     <channel>
         <title>powerNotch</title>
         <item>
-            <title>0.2.4</title>
-            <pubDate>Mon, 07 Dec 2026 16:16:12 +0000</pubDate>
+            <title>0.2.5</title>
+            <pubDate>Tue, 08 Dec 2026 06:06:26 +0000</pubDate>
             <link>https://github.com/Shaun-Z/power.notch/releases</link>
-            <sparkle:version>281</sparkle:version>
-            <sparkle:shortVersionString>0.2.4</sparkle:shortVersionString>
+            <sparkle:version>282</sparkle:version>
+            <sparkle:shortVersionString>0.2.5</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
             <description><![CDATA[## Summary
-- **New `AI Provider` widget** (small / medium / large). Each placement shows exactly one provider, chosen in Edit Widget, like the World Clock widget. Several widgets of the same size can now show different providers.
-- **Paging `AI Usage` widget** is back to a static configuration (no Edit Widget). Its kind and page-state keys are unchanged from v0.2.2.
-- If the chosen provider is hidden or no longer available, the widget shows an explicit **Provider Unavailable** state. It never silently shows another provider.
-- **Medium widget, balance-only providers** (no rings) now show a spend trend (1D / 7D / 30D) with the balance in the top-right corner. When the range has no spend, it falls back to the balance card, and the range toggle stays visible.
-- Small and large widgets and ring providers are unchanged. Snapshots of those layouts are byte-identical to the previous ones.
+In v0.2.4 the single-provider **AI Provider** widget ignored the chosen provider and always showed the first one (Antigravity).
+
+**Root cause:** release builds are ad-hoc signed and have no Team ID. `linkd` rejects the widget extension:
+
+- `Unable to get teamId from com.powernotch.app.PowerNotchWidgets`
+- `Rejecting invalid client due to requiresValidatedBundle`
+
+Because of that rejection, AppIntents can't resolve the `AppEntity` provider parameter, and it comes through as `nil`. Local builds signed with a development team were not affected.
+
+**Fix:** the configuration intent now stores the provider ID as an optional `String`, with a `DynamicOptionsProvider` that lists providers by display name. The `AppEntity` and `EntityQuery` are removed. Until releases use Developer ID signing, widget configuration intents must only use primitive parameters.
 
 ## Upgrade note
-Paging widgets pinned to a provider in v0.2.3 go back to normal paging. To show one provider per widget, add **AI Provider** widgets.
+Single-provider widgets placed on v0.2.4 need their provider chosen again in **Edit Widget**. Their old selection never took effect in v0.2.4.
 
 ## Testing
-- `swift test`: AIUsageCore 634 + MediaCore 31 passing (×3), 24 new Core tests
-- `swift build -c release`, Python suites (55 + 60), Xcode Debug build
-- Rendered previews reviewed for every new layout and fallback state
-- Checked on device]]></description>
-            <enclosure url="https://github.com/Shaun-Z/power.notch/releases/download/v0.2.4/powerNotch.dmg" length="13994246" type="application/octet-stream" sparkle:edSignature="44M8fn7T8M5R1/MwFiDxx6bgqfeW1I8KF2J/irVBa4KyVOeT4ou/eMbR2sRnkRMmvWGWrrNwyvwkjSKjc71PDQ=="/>
+- Reproduced the bug with a CI-style ad-hoc archive built with Xcode 27.2, which ruled out the toolchain as the cause.
+- On the desktop, a CI-style ad-hoc build of the fix resolved three same-size widgets to Claude, Codex and DeepSeek.
+- The built extension metadata contains zero entities and zero queries.
+- Swift tests 634+31 (×3), release build, Python tests 55+60 and all task audits are green.
+- A new audit guard rejects any `AppEntity` parameter in widget configuration intents, and fails as expected against the v0.2.4 code.]]></description>
+            <enclosure url="https://github.com/Shaun-Z/power.notch/releases/download/v0.2.5/powerNotch.dmg" length="13988644" type="application/octet-stream" sparkle:edSignature="wd7tlF7zDHHgklIii4p1bK0T5Jf3n0FWV2k5ujbMHkwZz8a9zGE/MwISNgCDiAVvEgCkxe98Kmc/bJ5s/kmlCw=="/>
         </item>
     </channel>
 </rss>
