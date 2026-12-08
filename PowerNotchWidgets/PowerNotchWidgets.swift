@@ -67,7 +67,7 @@ struct AIUsageSingleProviderTimelineProvider: AppIntentTimelineProvider {
     }
 
     func snapshot(for configuration: AIUsageSingleProviderConfigurationIntent, in context: Context) async -> AIUsageSingleProviderWidgetEntry {
-        let configuredProviderID = configuration.provider?.id
+        let configuredProviderID = configuration.provider
         let sample = context.isPreview && configuredProviderID == nil ? AIUsageWidgetPayload.sample : nil
         return AIUsageSingleProviderWidgetEntry(
             date: Date(),
@@ -80,7 +80,7 @@ struct AIUsageSingleProviderTimelineProvider: AppIntentTimelineProvider {
         let now = Date()
         let entry = AIUsageSingleProviderWidgetEntry(
             date: now, payload: AIUsageWidgetStore.loadPayload(),
-            configuredProviderID: configuration.provider?.id
+            configuredProviderID: configuration.provider
         )
         return Timeline(entries: [entry], policy: .after(AIUsageWidgetTimelinePolicy.nextUpdate(after: now)))
     }
