@@ -9,30 +9,11 @@
 import AppIntents
 import Foundation
 
-struct AIUsageWidgetProviderEntity: AppEntity {
-    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "AI Provider")
-    static let defaultQuery = AIUsageWidgetProviderQuery()
-
-    let id: String
-    let displayName: String
-
-    var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(displayName)")
-    }
-}
-
-struct AIUsageWidgetProviderQuery: EntityQuery {
-    func suggestedEntities() async throws -> [AIUsageWidgetProviderEntity] {
+struct AIUsageWidgetProviderOptions: DynamicOptionsProvider {
+    func results() async throws -> IntentItemCollection<String> {
         let providers = AIUsageWidgetStore.loadPayload()?.providers ?? []
-        return providers.map { AIUsageWidgetProviderEntity(id: $0.id, displayName: $0.displayName) }
-    }
-
-    func entities(for identifiers: [String]) async throws -> [AIUsageWidgetProviderEntity] {
-        let providers = try await suggestedEntities()
-        // Keep a saved selection resolvable after it disappears from the visible options.
-        return identifiers.map { id in
-            providers.first { $0.id == id } ?? AIUsageWidgetProviderEntity(id: id, displayName: id)
-        }
+        let items = providers.map { IntentItem($0.id, title: "\($0.displayName)") }
+        return IntentItemCollection(sections: items.isEmpty ? [] : [IntentItemSection(items: items)])
     }
 }
 
@@ -40,8 +21,9 @@ struct AIUsageSingleProviderConfigurationIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "AI Provider Widget"
     static var description = IntentDescription("Choose the AI provider this widget shows.")
 
-    @Parameter(title: "Provider")
-    var provider: AIUsageWidgetProviderEntity?
+    // Ad-hoc widget extensions have no Team ID for linkd's AppEntity metadata lookup.
+    @Parameter(title: "Provider", optionsProvider: AIUsageWidgetProviderOptions())
+    var provider: String?
 }
 
 struct AIUsageWidgetTurnPageIntent: AppIntent {
