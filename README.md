@@ -9,7 +9,9 @@
 </h1>
 
 <p align="center">
-  A macOS notch utility forked from and built upon <a href="https://github.com/TheBoredTeam/boring.notch"><strong>boringNotch</strong></a> by <a href="https://github.com/TheBoredTeam">TheBoredTeam</a>.
+  Your Mac's notch, upgraded: synced lyrics, your AI quotas at a glance, and a Liquid Glass home for music, calendar and files.
+  <br>
+  <sub>Built on <a href="https://github.com/TheBoredTeam/boring.notch"><strong>boringNotch</strong></a> by <a href="https://github.com/TheBoredTeam">TheBoredTeam</a>.</sub>
 </p>
 
 <p align="center">
@@ -23,10 +25,64 @@
 
 ---
 
-> [!NOTE]
-> **powerNotch** is an independent fork of **[boringNotch](https://github.com/TheBoredTeam/boring.notch)** ([TheBoredTeam/boring.notch](https://github.com/TheBoredTeam/boring.notch)). Full credit goes to TheBoredTeam and all boringNotch contributors for creating the original project and architecture. NetEase Cloud Music support also draws on [lyrimuse](https://github.com/Yudaotor/lyrimuse); powerNotch does not include all lyrimuse features.
+Say hello to **powerNotch** — it turns your Mac's notch, or a Dynamic Island on any display, into a home for your music with real-time lyrics, the usage limits of your AI coding tools, your calendar, a file shelf with AirDrop, and sleek system HUDs.
 
-Say hello to **powerNotch** — turning your Mac's notch or Dynamic Island into a music control center with real-time lyrics, calendar and reminders integration, a file shelf with AirDrop support, a mirror/webcam view, and replacements for volume and brightness HUDs.
+<p align="center">
+  <img src="docs/images/demo.gif" alt="powerNotch in action: a lyric line appears under the closed notch, the notch opens to the music and calendar card, collapses, opens to AI Usage, and collapses back to the lyrics" width="100%">
+</p>
+
+## Highlights
+
+### Everything in one notch
+
+<p align="center">
+  <img src="docs/images/hero-notch.png" alt="powerNotch: the closed notch with a lyric line, the expanded card with playback and calendar, the volume HUD, and the file shelf with AirDrop" width="100%">
+  <br>
+  <sub>Real-time lyrics · playback and calendar · the volume HUD · a file shelf with AirDrop</sub>
+</p>
+
+### Lyrics, right under the notch
+
+<p align="center">
+  <img src="docs/images/hero-lyrics.png" alt="Synchronised lyrics under a physical notch on the left, and inside a collapsed Dynamic Island in light and dark glass on the right" width="100%">
+  <br>
+  <sub>Synced lyrics under a physical notch, or inside the Dynamic Island on external displays</sub>
+</p>
+
+### Your AI quota, one glance away
+
+<p align="center">
+  <img src="docs/images/hero-ai-usage.png" alt="The AI Usage tab in the expanded notch: session and weekly rings for Codex, Claude, Antigravity and Copilot, and balances for MiMo and DeepSeek" width="100%">
+  <br>
+  <sub>Codex, Claude, Antigravity, Copilot, DeepSeek and more — limits as rings, balances as amounts</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/ai-usage-widgets.png" alt="Small desktop widgets for Antigravity and Codex above a medium DeepSeek widget with a one-day balance chart">
+      <br>
+      <sub><b>Desktop widgets</b>, one provider per page</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/ai-usage-trend.png" alt="Large Claude widget with limit rings and a 30-day token trend">
+      <br>
+      <sub><b>30-day trends</b> for tokens, spend and requests</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/ai-usage-settings.png" alt="Settings → AI Usage with live usage cards for Codex, Claude, Antigravity, Copilot, MiMo and DeepSeek">
+      <br>
+      <sub><b>Every provider</b> in one settings page</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/ai-usage-multi-machine.png" alt="Settings → AI Usage → Multi-Machine Trends with two remote machines and detected peers">
+      <br>
+      <sub><b>Multi-machine trends</b>, pulled over SSH</sub>
+    </td>
+  </tr>
+</table>
 
 ## Features
 
@@ -38,10 +94,10 @@ Say hello to **powerNotch** — turning your Mac's notch or Dynamic Island into 
 - **System HUD Replacements** — Sleek inline notch HUDs for volume, display brightness, and keyboard backlight.
 - **Battery & Charging Indicator** — Live charging status and percentage indicator.
 - **Mirror (Webcam)** — Quick camera preview directly from the notch.
-- **Customizable Gestures & Sizing** — Fine-tune notch dimensions and interactions for different display sizes.
+- **Gestures** — With hover-to-open turned off, swipe down on the notch with two fingers to open it and up to close it, at an adjustable sensitivity (beta).
 - **Liquid Glass & Dynamic Island** — Per-display Notch/Dynamic Island modes, Follow system/Light/Dark/Custom glass colors, and an app-specific opacity control. Native Liquid Glass requires macOS 26 or later; earlier versions use a blur material fallback.
 - **Physical Notch Blending** — A black collapsed surface and soft shading blend the expanded glass card into your Mac's physical notch.
-- **AI Usage & Desktop Widgets** — Optional monitoring for OpenAI Codex, Claude Code, Antigravity, GitHub Copilot, Cursor, OpenCode, Xiaomi MiMo, OpenRouter, DeepSeek, z.ai/GLM, and Kimi/Moonshot: session and weekly limits as concentric rings, a monthly credit allowance as its own ring, top-up balances as plain amounts, one reading pinnable beside the closed notch, and desktop widgets with a 24-hour / 7-day / 30-day trend for tokens, spend, or requests. Readings depend on the provider, credentials, and local history; the notch tab is disabled by default.
+- **AI Usage & Desktop Widgets** — Limits, balances and usage trends for OpenAI Codex, Claude Code, Antigravity, GitHub Copilot, Cursor, OpenCode, Xiaomi MiMo, OpenRouter, DeepSeek, z.ai/GLM, and Kimi/Moonshot, in the notch and in desktop widgets, including trends pulled from your other machines over SSH. Optional and off in the notch by default; see [AI Usage](#ai-usage).
 - **Developer Options** — Unlock animation speed controls and per-display Dynamic Island position and height adjustments by clicking the version number five times in About.
 
 ## Installation
@@ -71,8 +127,6 @@ Download the latest `.dmg` from the [Releases](https://github.com/Shaun-Z/power.
 
 > [!IMPORTANT]
 > The app has not been notarized by Apple, and the DMG download keeps the quarantine attribute. The first launch therefore needs **System Settings → Privacy & Security → Open Anyway** (or, if you prefer the command line, `xattr -dr com.apple.quarantine /Applications/powerNotch.app`).
->
-> Version **0.1.1** adds a read-only snapshot fallback for desktop widgets in ad-hoc builds. Version 0.1.0 does not support widget data sharing; AI usage monitoring inside that app remains available.
 
 ## Usage
 
@@ -89,14 +143,7 @@ Open **Settings → AI Usage** and enable the providers you use. Credentials are
 - Desktop widgets offer small, medium, and large layouts with per-provider pages. The large layout adds a **24-hour / 7-day / 30-day** trend for tokens, spend, or requests.
 - Spend follows the account's own currency. A history that mixes currencies is converted with cached daily USD rates, and real wallet movement is preferred to the log-based estimate for the same day.
 - History is only as complete as what the Mac can see: provider APIs report current quotas, while daily spend comes from local CLI logs and from balance changes observed while the app runs. Days before first use, or while powerNotch was closed, stay empty rather than being estimated.
-
-### Desktop widgets in ad-hoc builds
-
-The app and widget prefer the team-prefixed App Group when configured. Builds signed by `.github/scripts/sign_adhoc.py` remove the provisioned group and share a snapshot at `~/Library/Application Support/powerNotch/widget/ai-usage-widget-state.json` instead. Only the app writes this file; the sandboxed widget has a read-only exception for that specific directory. It contains display data, never API keys or OAuth tokens. The directory is created with owner-only access.
-
-Provider-page, chart-metric, and trend-range selections use the widget's own preferences when no App Group is configured. The last snapshot remains readable after the app quits; fetching new usage with the refresh button requires the app to be running. No local HTTP server is used.
-
-Ad-hoc signing and file access do not guarantee WidgetKit registration, rendering, or AppIntent button delivery on every macOS release. Those behaviors need testing with the installed distribution build; upgrades may require re-adding the widget. Version 0.1.0 retains the data-sharing limitation noted above.
+- To combine usage from several Macs or Linux machines, see [Multi-Machine Trends over SSH](./docs/multi-machine-sync.md).
 
 ### First-launch defaults
 
@@ -110,7 +157,7 @@ These defaults apply to a fresh configuration; existing saved preferences are pr
 | Color | Follow system |
 | Opacity | 95% |
 | Media color | Match album art |
-| Boring Mirror | Off |
+| Mirror | Off |
 | Battery indicator, power status notifications, battery percentage, power status icons | All off |
 | Lyrics | On |
 | AI Usage notch tab | Off |
@@ -149,16 +196,18 @@ Open **Settings → About** and click the **Version** row **five times in quick 
 
 Per-display position and height overrides take effect on displays set to **Dynamic Island** in General. Animation speed applies to the shared card, artwork, and lyric motion rather than every animation in the app.
 
-### Expansion and collapse
+## Building from source
 
-Hover over or click the notch to expand it. Use **Developer options → Animation speed** to adjust how quickly it opens and closes.
+Requires Xcode 26 or later (CI builds with Xcode 26.6).
 
-### Published build numbers
+```bash
+git clone https://github.com/Shaun-Z/power.notch.git
+cd power.notch
+git checkout dev
+open powerNotch.xcodeproj
+```
 
-GitHub assigns each published build a number above both the project setting and previously distributed builds. After a successful stable release, the workflow saves the actual shipped version and build number back to `main` and `dev`. Beta releases update `dev` only; nightly releases save their actual number to `dev` with the nightly appcast. Pull the updated branch to use those numbers in local Xcode builds.
-
-Synchronization changes only version settings, never increments the shipped number again, and preserves newer development versions/build numbers. Concurrent branch changes are retained; a rejected stable/beta push is retried on the latest head without force. If synchronization fails after publication, rerun the failed job rather than publishing the same release again.
-
+Select the **powerNotch** scheme and run. Code changes go to `dev`; see [CONTRIBUTING.md](./CONTRIBUTING.md) for the workflow, and [docs/distribution.md](./docs/distribution.md) for how releases are signed and numbered.
 
 ## Acknowledgments
 
