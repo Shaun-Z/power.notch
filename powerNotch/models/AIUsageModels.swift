@@ -16,7 +16,7 @@ import SwiftUI
 enum AIProviderID: String, CaseIterable, Identifiable, Codable, Sendable {
     case codex = "codex"
     case claude = "claude"
-    case claudeAPI = "claude-api"
+    case claudeAPI = "claude-api" // == ClaudeAdminCostReport.providerRawValue
     case antigravity = "antigravity"
     case copilot = "copilot"
     case cursor = "cursor"

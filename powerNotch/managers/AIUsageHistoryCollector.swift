@@ -76,7 +76,12 @@ enum AIUsageHistoryCollector {
                     pLedger.balanceUnitVersion = ClaudeCachedUsagePolicy.claudeLedgerBalanceUnitVersion
                 }
                 let currency = balance.currency.uppercased()
-                if let remaining = balance.remaining {
+                let spendSource = AIUsageLedgerSpendSource.source(
+                    providerRawValue: provider.rawValue,
+                    hasRemaining: balance.remaining != nil,
+                    hasUsed: balance.usedThisPeriod != nil
+                )
+                if spendSource == .remainingDrop, let remaining = balance.remaining {
                     pLedger.lastObservedUsedThisPeriod = nil
                     if let prev = pLedger.lastObservedRemaining,
                        pLedger.lastObservedCurrency == currency
@@ -93,7 +98,7 @@ enum AIUsageHistoryCollector {
                     }
                     pLedger.lastObservedRemaining = remaining
                     pLedger.lastObservedCurrency = currency
-                } else if let used = balance.usedThisPeriod {
+                } else if spendSource == .usedRise, let used = balance.usedThisPeriod {
                     pLedger.lastObservedRemaining = nil
                     if let prevUsed = pLedger.lastObservedUsedThisPeriod,
                        pLedger.lastObservedCurrency == currency

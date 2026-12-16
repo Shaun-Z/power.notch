@@ -52,4 +52,15 @@ struct ClaudeAdminCostReportTests {
         #expect(ClaudeAdminCostReport.Budgeted(usedUSD: 25, monthlyBudget: nil).usedPercent == nil)
         #expect(ClaudeAdminCostReport.nextMonthStart(now: utc("2026-12-16T09:30:00Z")) == utc("2027-01-01T00:00:00Z"))
     }
+
+    @Test func claudeAPILedgerFollowsSpendSoBudgetEditsAreNotSpend() {
+        // Budget-derived remaining must not be diffed: lowering the budget would read as spend.
+        #expect(AIUsageLedgerSpendSource.source(providerRawValue: "claude-api", hasRemaining: true, hasUsed: true) == .usedRise)
+        #expect(AIUsageLedgerSpendSource.source(providerRawValue: "claude-api", hasRemaining: false, hasUsed: true) == .usedRise)
+        // Other providers keep their existing behaviour.
+        #expect(AIUsageLedgerSpendSource.source(providerRawValue: "deepseek", hasRemaining: true, hasUsed: false) == .remainingDrop)
+        #expect(AIUsageLedgerSpendSource.source(providerRawValue: "cursor", hasRemaining: true, hasUsed: true) == .remainingDrop)
+        #expect(AIUsageLedgerSpendSource.source(providerRawValue: "openrouter", hasRemaining: false, hasUsed: true) == .usedRise)
+        #expect(AIUsageLedgerSpendSource.source(providerRawValue: "claude", hasRemaining: false, hasUsed: false) == nil)
+    }
 }

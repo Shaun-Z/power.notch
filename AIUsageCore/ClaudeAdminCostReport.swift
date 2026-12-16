@@ -6,6 +6,7 @@ import Foundation
 /// The Admin API has no endpoint for the prepaid credit balance, so this reports what the
 /// organization has spent since the start of the current UTC month, not what is left.
 enum ClaudeAdminCostReport {
+    static let providerRawValue = "claude-api"
     static let endpoint = "https://api.anthropic.com/v1/organizations/analytics/cost"
     static let betaHeader = "analytics-usage-cost-2026-08-24"
     static let apiVersion = "2026-10-21"
@@ -90,5 +91,21 @@ extension ClaudeAdminCostReport {
                 remaining = nil
             }
         }
+    }
+}
+
+/// Which balance field the daily spend ledger diffs between observations.
+enum AIUsageLedgerSpendSource: Equatable {
+    /// Spend = drop in `remaining` (prepaid wallets: money only leaves by spending).
+    case remainingDrop
+    /// Spend = rise in `usedThisPeriod`.
+    case usedRise
+
+    /// Claude API's remaining is derived (budget − spend), so editing the budget moves it
+    /// without any spend; its server-reported spend is the trustworthy signal.
+    static func source(providerRawValue: String, hasRemaining: Bool, hasUsed: Bool) -> Self? {
+        if providerRawValue == ClaudeAdminCostReport.providerRawValue, hasUsed { return .usedRise }
+        if hasRemaining { return .remainingDrop }
+        return hasUsed ? .usedRise : nil
     }
 }
