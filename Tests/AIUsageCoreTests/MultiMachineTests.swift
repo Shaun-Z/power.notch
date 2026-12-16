@@ -343,6 +343,45 @@ struct OpaqueWidgetIDTests {
         #expect(again.map(\.deviceID) == labelled.map(\.deviceID), "opaque IDs changed between refreshes")
     }
 
+    @Test func privacyModeKeepsUserTypedMachineNamesButMasksReportedHostnames() {
+        func history(_ id: String, _ name: String, local: Bool = false, userLabeled: Bool? = nil) -> AIUsageWidgetDeviceHistory {
+            AIUsageWidgetDeviceHistory(deviceID: id, displayName: name, platform: "linux", isLocal: local,
+                                      updatedAt: now, dailyHistory: [], hourlyHistory: [], isUserLabeled: userLabeled)
+        }
+        let labelled = AIUsageWidgetDeviceSelection.labeledHistories(
+            [history("mac", "shaun-mbp", local: true, userLabeled: true),
+             history("peer-a", "Build Server", userLabeled: true),
+             history("peer-b", "ip-10-0-0-7.internal")],
+            hideDeviceNames: true
+        )
+        #expect(labelled.map(\.displayName) == ["This Mac", "Build Server", "Device 3"])
+
+        let shown = AIUsageWidgetDeviceSelection.labeledHistories(
+            [history("peer-b", "ip-10-0-0-7.internal")], hideDeviceNames: false
+        )
+        #expect(shown.first?.displayName == "ip-10-0-0-7.internal")
+    }
+
+    @Test func peerTrendSourcesRecordWhetherTheNameCameFromSettings() throws {
+        let named = AIUsageMultiDeviceSync.makeSnapshot(
+            deviceID: "peer-named", deviceName: "host-a", updatedAt: now,
+            utcHourBucketsByProvider: ["claude": ["2026-12-16T08": AIUsageDailyBucket(tokens: 10, cost: 0.1, requests: 1)]]
+        )
+        let unnamed = AIUsageMultiDeviceSync.makeSnapshot(
+            deviceID: "peer-unnamed", deviceName: "host-b", updatedAt: now,
+            utcHourBucketsByProvider: ["claude": ["2026-12-16T08": AIUsageDailyBucket(tokens: 10, cost: 0.1, requests: 1)]]
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let result = AIUsageMultiDeviceSync.normalizePeerPayloads(
+            [try encoder.encode(named), try encoder.encode(unnamed)],
+            excludingDeviceID: "local", displayNames: ["Build Server", "  "]
+        )
+        let flags = Dictionary(uniqueKeysWithValues: result.trendSources.map { ($0.deviceID, $0.isUserLabeled) })
+        #expect(flags["peer-named"] == true)
+        #expect(flags["peer-unnamed"] == false)
+    }
+
     /// TASK-019 review: `preservePeerOrder` was removed. Display order is now deterministic in BOTH privacy modes -
     /// local, then case-insensitive name, then ID - and `receivedAt` only decides who survives the peer cap. The old
     /// receipt-order behaviour was the regression, so the expectation change here is approved.

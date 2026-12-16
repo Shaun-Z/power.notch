@@ -889,6 +889,9 @@ struct AIUsageWidgetDeviceHistory: Codable, Identifiable, Sendable, Equatable {
     let updatedAt: Date
     let dailyHistory: [AIUsageWidgetDailyPoint]
     let hourlyHistory: [AIUsageWidgetDailyPoint]
+    /// A name the user typed for a remote machine. Privacy mode keeps it: it is the user's own
+    /// label, unlike a hostname the device reported. Optional so older payloads still decode.
+    var isUserLabeled: Bool? = nil
 
     var id: String { deviceID }
 }
@@ -930,10 +933,15 @@ enum AIUsageWidgetDeviceSelection {
             return lhs.deviceID < rhs.deviceID
         }
         return ordered.enumerated().map { index, history in
-            AIUsageWidgetDeviceHistory(
+            let displayName: String
+            if !hideDeviceNames || (!history.isLocal && history.isUserLabeled == true) {
+                displayName = history.displayName
+            } else {
+                displayName = history.isLocal ? "This Mac" : "Device \(index + 1)"
+            }
+            return AIUsageWidgetDeviceHistory(
                 deviceID: opaqueIDSalt.map { opaqueDeviceID(history.deviceID, salt: $0) } ?? history.deviceID,
-                displayName: hideDeviceNames
-                    ? (history.isLocal ? "This Mac" : "Device \(index + 1)") : history.displayName,
+                displayName: displayName,
                 platform: history.platform,
                 isLocal: history.isLocal,
                 updatedAt: history.updatedAt,
