@@ -543,6 +543,8 @@ final class AIUsageManager: ObservableObject {
         switch provider {
         case .codex:
             return Self.resolveCodexAccessToken() != nil
+        case .claudeAPI:
+            return Self.resolveClaudeAdminKey() != nil
         case .claude:
             return Self.claudeAccountProfile() != nil
                 || Self.claudeCLIBinary() != nil
@@ -737,6 +739,8 @@ extension AIUsageManager {
             return await fetchCodexUsage(config: config)
         case .claude:
             return await fetchClaudeUsage(allowExternalKeychain: allowExternalKeychain, userInitiated: userInitiated)
+        case .claudeAPI:
+            return await fetchClaudeAdminCost(config: config)
         case .antigravity:
             return await fetchAntigravityUsage(config: config)
         case .copilot:
@@ -1082,14 +1086,27 @@ extension AIUsageManager {
     ]
 
     nonisolated private static func configuredClaudeCredential() -> AIUsageCredential? {
-        if let manual = AIUsageKeychainStore.readSecret(for: .claude) {
-            let source = manual.hasPrefix("sk-ant-admin") ? "admin-api" : "oauth"
-            return AIUsageCredential(token: manual, source: source, plan: nil, expiresAt: nil)
+        // Admin API keys belong to the separate Claude API provider; the subscription
+        // provider keeps auto-detecting the Claude Code login instead.
+        if let manual = AIUsageKeychainStore.readSecret(for: .claude), !isClaudeAdminKey(manual) {
+            return AIUsageCredential(token: manual, source: "oauth", plan: nil, expiresAt: nil)
         }
-        if let envAdmin = ProcessInfo.processInfo.environment["ANTHROPIC_ADMIN_KEY"], !envAdmin.isEmpty {
-            return AIUsageCredential(token: envAdmin, source: "admin-api", plan: "Admin", expiresAt: nil)
-        }
+        return nil
+    }
 
+    nonisolated private static func isClaudeAdminKey(_ token: String) -> Bool {
+        token.hasPrefix("sk-ant-admin")
+    }
+
+    /// Claude API provider key: its own Keychain slot, an admin key previously saved under
+    /// Claude, or `ANTHROPIC_ADMIN_KEY` (only visible when the app is launched from a shell).
+    nonisolated static func resolveClaudeAdminKey() -> String? {
+        if let manual = AIUsageKeychainStore.readSecret(for: .claudeAPI) { return manual }
+        if let legacy = AIUsageKeychainStore.readSecret(for: .claude), isClaudeAdminKey(legacy) { return legacy }
+        if let env = ProcessInfo.processInfo.environment["ANTHROPIC_ADMIN_KEY"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !env.isEmpty {
+            return env
+        }
         return nil
     }
 
@@ -1279,6 +1296,90 @@ extension AIUsageManager {
             )
         } catch {
             return errorSnapshot(.claude, source: source, message: "Could not load Claude quota over HTTPS.")
+        }
+    }
+
+    // MARK: 2b. Claude API (Console Admin API cost report)
+
+    /// The Admin API has no credit balance, so this reads month-to-date organization spend.
+    /// Without a budget it shows the spend; with one it shows what is left, as a ring or an amount.
+    nonisolated private static func fetchClaudeAdminCost(config: AIProviderConfig) async -> AIProviderSnapshot {
+        let source = "admin-api"
+        guard let token = resolveClaudeAdminKey() else {
+            return errorSnapshot(.claudeAPI, source: source, message: "Enter a Claude Console Admin API key (sk-ant-admin...).")
+        }
+        let now = Date()
+        func snapshot(usedUSD: Double) -> AIProviderSnapshot {
+            let budget = ClaudeAdminCostReport.Budgeted(usedUSD: usedUSD, monthlyBudget: config.monthlyBudget)
+            var windows: [AIUsageRateWindow] = []
+            if let limit = budget.limit, config.budgetDisplayMode == .ring {
+                windows.append(
+                    AIUsageRateWindow(
+                        id: "claude_api_monthly_budget",
+                        label: "Monthly Budget",
+                        usedPercent: budget.usedPercent ?? 0,
+                        detailText: "\(AIUsageBalance.formatAmount(budget.used, currency: "USD")) / \(AIUsageBalance.formatAmount(limit, currency: "USD"))",
+                        resetAt: ClaudeAdminCostReport.nextMonthStart(now: now)
+                    )
+                )
+            }
+            // The balance stays in ring mode too: it feeds the spend ledger and trend charts.
+            let balance = AIUsageBalance(
+                currency: "USD",
+                remaining: budget.remaining,
+                usedThisPeriod: budget.used,
+                limit: budget.limit,
+                periodLabel: budget.limit == nil ? "Spent This Month" : ClaudeAdminCostReport.periodLabel,
+                primaryIsUsed: budget.limit == nil
+            )
+            return AIProviderSnapshot(
+                provider: .claudeAPI,
+                sourceLabel: source,
+                accountLabel: nil,
+                planName: "Console API",
+                windows: windows,
+                balance: balance,
+                statusNote: "Organization API spend this month (UTC); data can lag by a few hours.",
+                errorMessage: nil,
+                updatedAt: now
+            )
+        }
+
+        if ClaudeAdminCostReport.rangeIsEmpty(now: now) {
+            return snapshot(usedUSD: 0)
+        }
+        guard let url = ClaudeAdminCostReport.requestURL(now: now) else {
+            return errorSnapshot(.claudeAPI, source: source, message: "Invalid Claude cost endpoint")
+        }
+
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue(token, forHTTPHeaderField: "x-api-key")
+        request.setValue(ClaudeAdminCostReport.apiVersion, forHTTPHeaderField: "anthropic-version")
+        request.setValue(ClaudeAdminCostReport.betaHeader, forHTTPHeaderField: "anthropic-beta")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                return errorSnapshot(.claudeAPI, source: source, message: "No HTTP response")
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                let message: String
+                switch http.statusCode {
+                case 401, 403: message = "Admin API key rejected (HTTP \(http.statusCode)). Check the sk-ant-admin key in Console."
+                case 429: message = "Claude cost report is rate limited. The app will retry later."
+                default: message = "Claude cost report failed (HTTP \(http.statusCode))."
+                }
+                return errorSnapshot(.claudeAPI, source: source, message: message)
+            }
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let parsed = ClaudeAdminCostReport.parse(json)
+            else {
+                return errorSnapshot(.claudeAPI, source: source, message: "Invalid Claude cost report response.")
+            }
+            return snapshot(usedUSD: parsed.usedUSD)
+        } catch {
+            return errorSnapshot(.claudeAPI, source: source, message: "Could not load Claude cost report over HTTPS.")
         }
     }
 

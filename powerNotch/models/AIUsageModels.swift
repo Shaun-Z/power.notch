@@ -16,6 +16,7 @@ import SwiftUI
 enum AIProviderID: String, CaseIterable, Identifiable, Codable, Sendable {
     case codex = "codex"
     case claude = "claude"
+    case claudeAPI = "claude-api"
     case antigravity = "antigravity"
     case copilot = "copilot"
     case cursor = "cursor"
@@ -32,6 +33,7 @@ enum AIProviderID: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .codex: return "OpenAI Codex"
         case .claude: return "Claude"
+        case .claudeAPI: return "Claude API (Console)"
         case .antigravity: return "Antigravity"
         case .copilot: return "GitHub Copilot"
         case .cursor: return "Cursor"
@@ -48,6 +50,7 @@ enum AIProviderID: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .codex: return "Codex"
         case .claude: return "Claude"
+        case .claudeAPI: return "Claude API"
         case .antigravity: return "Antigravity"
         case .copilot: return "Copilot"
         case .cursor: return "Cursor"
@@ -61,13 +64,15 @@ enum AIProviderID: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 
     var iconAssetName: String {
-        "ProviderIcon-\(rawValue)"
+        // The Console API shares Claude's mark; there is no separate asset.
+        self == .claudeAPI ? "ProviderIcon-claude" : "ProviderIcon-\(rawValue)"
     }
 
     var symbolName: String {
         switch self {
         case .codex: return "terminal.fill"
         case .claude: return "sparkles"
+        case .claudeAPI: return "sparkles"
         case .antigravity: return "atom"
         case .copilot: return "chevron.left.forwardslash.chevron.right"
         case .cursor: return "cursorarrow.rays"
@@ -84,6 +89,7 @@ enum AIProviderID: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .codex: return Color(red: 0.16, green: 0.78, blue: 0.58)
         case .claude: return Color(red: 0.88, green: 0.52, blue: 0.36)
+        case .claudeAPI: return Color(red: 0.80, green: 0.42, blue: 0.30)
         case .antigravity: return Color(red: 0.52, green: 0.80, blue: 0.09)
         case .copilot: return Color(red: 0.36, green: 0.62, blue: 0.98)
         case .cursor: return Color(red: 0.58, green: 0.52, blue: 0.98)
@@ -100,6 +106,7 @@ enum AIProviderID: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .codex: return URL(string: "https://chatgpt.com/codex/settings/usage")
         case .claude: return URL(string: "https://claude.ai/settings/usage")
+        case .claudeAPI: return URL(string: "https://platform.claude.com/spending/cost")
         case .antigravity: return URL(string: "https://one.google.com/ai")
         case .copilot: return URL(string: "https://github.com/settings/copilot")
         case .cursor: return URL(string: "https://cursor.com/dashboard?tab=usage")
@@ -117,7 +124,9 @@ enum AIProviderID: String, CaseIterable, Identifiable, Codable, Sendable {
         case .codex:
             return "Auto-reads ~/.codex/auth.json or ~/.local/share/opencode/auth.json (openai), or enter an OAuth token."
         case .claude:
-            return "Automatically reads quota from ~/.claude.json or the Claude CLI. The OAuth fallback uses a local credential file or the opt-in macOS Keychain read. You can also enter an OAuth token or Admin key (sk-ant-admin...)."
+            return "Automatically reads quota from ~/.claude.json or the Claude CLI. The OAuth fallback uses a local credential file or the opt-in macOS Keychain read. You can also enter an OAuth token. For Claude Console API spend, use the separate Claude API provider."
+        case .claudeAPI:
+            return "Enter a Claude Console Admin API key (sk-ant-admin...) or set ANTHROPIC_ADMIN_KEY. Shows this month's organization API spend; set a monthly budget to see what is left."
         case .antigravity:
             return "Auto-probes `agy --print /usage` CLI & local conversation DBs (~/.gemini/antigravity), or enter a Google Cloud Code OAuth access token."
         case .copilot:
@@ -138,6 +147,18 @@ enum AIProviderID: String, CaseIterable, Identifiable, Codable, Sendable {
             return "Auto-reads ~/.kimi-code/credentials/kimi-code.json or enter a Kimi Code / Moonshot API key."
         }
     }
+
+    /// Providers whose fetcher honours `AIProviderConfig.customBaseURL`.
+    var supportsCustomBaseURL: Bool {
+        switch self {
+        case .codex, .antigravity, .mimo, .openrouter, .deepseek, .zai:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var supportsMonthlyBudget: Bool { self == .claudeAPI }
 
     var supportsRegionSelection: Bool {
         switch self {
@@ -567,10 +588,27 @@ struct AIProviderConfig: Codable, Equatable, Sendable {
     var sourceMode: AIAuthSourceMode = .auto
     var region: String
     var customBaseURL: String = ""
+    /// Monthly spend budget in USD. Claude only: with an Admin API key the app reads
+    /// month-to-date spend and shows `budget - spend` as the remaining balance.
+    var monthlyBudget: Double? = nil
+    /// How a budgeted balance is shown: a ring (percent of budget) or the amount left.
+    var budgetDisplayMode: AIBudgetDisplayMode? = nil
 
     init(provider: AIProviderID) {
         self.provider = provider
         self.region = provider.defaultRegion
+    }
+}
+
+enum AIBudgetDisplayMode: String, Codable, CaseIterable, Sendable {
+    case ring
+    case number
+
+    var title: String {
+        switch self {
+        case .ring: return "Ring"
+        case .number: return "Amount"
+        }
     }
 }
 
@@ -700,6 +738,10 @@ struct AIUsageBalance: Codable, Equatable, Sendable {
     var limit: Double?
     var periodLabel: String?
     var additionalBalances: [AIUsageCurrencyBalance]? = nil
+    /// Spend-only balances (no ceiling, nothing "left") headline the amount used instead.
+    var primaryIsUsed: Bool? = nil
+
+    var headlinesUsed: Bool { primaryIsUsed == true && remaining == nil }
 
     var allCurrencyBalances: [AIUsageCurrencyBalance] {
         var list: [AIUsageCurrencyBalance] = []
@@ -712,6 +754,8 @@ struct AIUsageBalance: Codable, Equatable, Sendable {
                     toppedUp: toppedUp
                 )
             )
+        } else if headlinesUsed, let usedThisPeriod {
+            list.append(AIUsageCurrencyBalance(currency: currency, remaining: usedThisPeriod))
         }
         if let additionalBalances {
             list.append(contentsOf: additionalBalances)

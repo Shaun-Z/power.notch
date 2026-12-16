@@ -948,7 +948,8 @@ private struct NotchAIProviderCompactCard: View {
         item: AIUsageCurrencyBalance,
         isPinned: Bool
     ) -> String {
-        var lines: [String] = ["\(provider.displayName) Balance (\(item.currency)): \(item.formattedRemaining)"]
+        let title = balance.headlinesUsed ? "Spent" : "Balance"
+        var lines: [String] = ["\(provider.displayName) \(title) (\(item.currency)): \(item.formattedRemaining)"]
         if let breakdown = balance.formattedBreakdown(showRemaining: showRemaining) {
             lines.append(breakdown)
         }
@@ -969,9 +970,9 @@ private struct NotchAIProviderCompactCard: View {
             lines.append(formatWindowTooltip(group.outerWindow, prefix: ""))
         }
         if let balance = snapshot?.balance {
-            let balanceLabel = balance.allCurrencyBalances.contains { AIUsageCost.isCreditUnit($0.currency) }
-                ? "Credits"
-                : "Balance"
+            let balanceLabel = balance.headlinesUsed
+                ? "Spent"
+                : balance.allCurrencyBalances.contains { AIUsageCost.isCreditUnit($0.currency) } ? "Credits" : "Balance"
             var balText = "\(balanceLabel): \(balance.formattedRemaining)"
             if let breakdown = balance.formattedBreakdown(showRemaining: showRemaining) {
                 balText += " · \(breakdown)"
