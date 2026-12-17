@@ -3,34 +3,41 @@
     <channel>
         <title>powerNotch</title>
         <item>
-            <title>0.2.5</title>
-            <pubDate>Tue, 08 Dec 2026 06:06:26 +0000</pubDate>
+            <title>0.2.6</title>
+            <pubDate>Thu, 17 Dec 2026 04:07:29 +0000</pubDate>
             <link>https://github.com/Shaun-Z/power.notch/releases</link>
-            <sparkle:version>282</sparkle:version>
-            <sparkle:shortVersionString>0.2.5</sparkle:shortVersionString>
+            <sparkle:version>283</sparkle:version>
+            <sparkle:shortVersionString>0.2.6</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
             <description><![CDATA[## Summary
-In v0.2.4 the single-provider **AI Provider** widget ignored the chosen provider and always showed the first one (Antigravity).
 
-**Root cause:** release builds are ad-hoc signed and have no Team ID. `linkd` rejects the widget extension:
+### Claude API provider (Console spend via Admin API)
+Admin API keys (`sk-ant-admin...`) used to be accepted by the Claude provider but were sent to the OAuth usage endpoint, which always returned 401. They now drive a separate **Claude API (Console)** provider, so Console spend never replaces subscription quota.
 
-- `Unable to get teamId from com.powernotch.app.PowerNotchWidgets`
-- `Rejecting invalid client due to requiresValidatedBundle`
+- Reads month-to-date organization spend from the Usage and Cost Analytics API (`GET /v1/organizations/analytics/cost`, beta header `analytics-usage-cost-2026-08-24`). The Admin API has no prepaid-balance endpoint.
+- Optional monthly budget:
+  - No budget: the headline number is this month's spend.
+  - Budget set: shows what is left, as a **Ring** (percent of budget, resets on the 1st, UTC) or an **Amount**, user's choice.
+- Key lookup: own Keychain slot, then an admin key previously saved under Claude, then `ANTHROPIC_ADMIN_KEY` (only visible when the app is launched from a shell).
+- The Claude provider ignores admin keys and keeps auto-detecting the Claude Code login.
+- Spend is organization-wide on the server, so usage from remote machines on the same org is already included; no sync needed.
 
-Because of that rejection, AppIntents can't resolve the `AppEntity` provider parameter, and it comes through as `nil`. Local builds signed with a development team were not affected.
+### Provider settings panel
+- Stacked label/field rows. Placeholders were being rendered as a label column by the Form style, which crowded the panel.
+- Custom Base URL is shown only for providers whose fetcher uses it (Codex, Antigravity, MiMo, OpenRouter, DeepSeek, GLM).
 
-**Fix:** the configuration intent now stores the provider ID as an optional `String`, with a `DynamicOptionsProvider` that lists providers by display name. The `AppEntity` and `EntityQuery` are removed. Until releases use Developer ID signing, widget configuration intents must only use primitive parameters.
-
-## Upgrade note
-Single-provider widgets placed on v0.2.4 need their provider chosen again in **Edit Widget**. Their old selection never took effect in v0.2.4.
+### Widget device names
+With "Hide account emails and usernames" on, every remote machine was shown as "Device N", including names typed in Settings. User-typed names are now kept; hostnames reported by the device are still masked, and device IDs stay opaque.
 
 ## Testing
-- Reproduced the bug with a CI-style ad-hoc archive built with Xcode 27.2, which ruled out the toolchain as the cause.
-- On the desktop, a CI-style ad-hoc build of the fix resolved three same-size widgets to Claude, Codex and DeepSeek.
-- The built extension metadata contains zero entities and zero queries.
-- Swift tests 634+31 (×3), release build, Python tests 55+60 and all task audits are green.
-- A new audit guard rejects any `AppEntity` parameter in widget configuration intents, and fails as expected against the v0.2.4 code.]]></description>
-            <enclosure url="https://github.com/Shaun-Z/power.notch/releases/download/v0.2.5/powerNotch.dmg" length="13988644" type="application/octet-stream" sparkle:edSignature="wd7tlF7zDHHgklIii4p1bK0T5Jf3n0FWV2k5ujbMHkwZz8a9zGE/MwISNgCDiAVvEgCkxe98Kmc/bJ5s/kmlCw=="/>
+- `swift test`: 642 tests pass, including new `ClaudeAdminCostReportTests` and two `MultiMachineTests` cases.
+- App builds (Debug).
+- Called the cost endpoint with a real admin key: HTTP 200. The org had no spend, so the non-empty parse is covered only by unit tests based on the documented response.
+- Not checked by hand: the new settings panel, ring/amount rendering in the notch, and widget device names.
+
+## Ledger
+With a budget set, the remaining amount is budget − spend, so the daily spend ledger tracks the rise in server-reported spend for this provider instead of the drop in remaining. Editing the budget therefore never shows up as spend in trend charts. Other providers are unchanged.]]></description>
+            <enclosure url="https://github.com/Shaun-Z/power.notch/releases/download/v0.2.6/powerNotch.dmg" length="14042630" type="application/octet-stream" sparkle:edSignature="pFhkeWj5no7m7uc0vCIo5W2RY7KcJLcV1VTgYd6VKrIdKxgpiR172itgvqWgXO2CbR0ybntQuh2vJ/ISsGwXAA=="/>
         </item>
     </channel>
 </rss>
