@@ -71,6 +71,8 @@ enum AIUsageMultiDeviceSync {
         let updatedAt: Date
         let utcHoursByProvider: [String: [String: AIUsageDailyBucket]]
         var receivedAt: Date? = nil
+        /// The name was typed by the user in Settings, not reported by the device itself.
+        var isUserLabeled = false
     }
 
     struct PeerReadResult: Sendable {
@@ -332,7 +334,7 @@ enum AIUsageMultiDeviceSync {
                 trendSources.append(DeviceTrendSource(
                     deviceID: peerID, displayName: name, platform: snapshot.platform,
                     updatedAt: snapshot.updatedAt, utcHoursByProvider: peerHours,
-                    receivedAt: entry.receivedAt
+                    receivedAt: entry.receivedAt, isUserLabeled: entry.name != nil
                 ))
             }
             peers.append(
@@ -425,7 +427,8 @@ enum AIUsageMultiDeviceSync {
                     deviceID: device.deviceID, displayName: device.displayName, platform: device.platform,
                     isLocal: index == 0, updatedAt: device.updatedAt,
                     dailyHistory: points(buckets, keys: dayKeys, validKeys: validDays, formatter: dayFormatter),
-                    hourlyHistory: points(buckets, keys: hourKeys, validKeys: validHours, formatter: hourFormatter)
+                    hourlyHistory: points(buckets, keys: hourKeys, validKeys: validHours, formatter: hourFormatter),
+                    isUserLabeled: device.isUserLabeled
                 )
             }
         }

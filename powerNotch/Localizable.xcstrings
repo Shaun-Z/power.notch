@@ -2657,9 +2657,6 @@
     "Animations" : {
 
     },
-    "API Key / Token Override:" : {
-
-    },
     "API keys entered manually are stored locally in PowerNotch's sandboxed Application Support container (0600 permissions) without macOS Keychain prompts." : {
 
     },
@@ -6325,9 +6322,6 @@
           }
         }
       }
-    },
-    "Custom Base URL (Optional):" : {
-
     },
     "Custom color" : {
 
@@ -15113,6 +15107,9 @@
     "Non-notch" : {
 
     },
+    "None" : {
+
+    },
     "Not Now" : {
       "localizations" : {
         "ar" : {
@@ -17259,6 +17256,9 @@
         }
       }
     },
+    "Remaining = budget − this month's spend." : {
+
+    },
     "Remember last tab" : {
       "localizations" : {
         "ar" : {
@@ -18986,6 +18986,9 @@
       }
     },
     "Show AI Usage tab in expanded Notch" : {
+
+    },
+    "Show as" : {
 
     },
     "Show battery indicator" : {
@@ -23459,6 +23462,9 @@
           }
         }
       }
+    },
+    "Without a budget, this month's spend is shown." : {
+
     },
     "You can now enjoy the app. If you want to tweak things further, you can always visit the settings." : {
       "localizations" : {

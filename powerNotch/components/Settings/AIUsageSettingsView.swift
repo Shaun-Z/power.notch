@@ -856,6 +856,7 @@ private struct AIProviderConfigurationRow: View {
     @State private var secretInput: String = ""
     @State private var hasStoredSecret: Bool = false
     @State private var showPlainSecret: Bool = false
+    @State private var budgetInput: String = ""
 
     private var secretPlaceholder: String {
         switch provider {
@@ -866,7 +867,8 @@ private struct AIProviderConfigurationRow: View {
         case .zai: return "GLM / z.ai API Key"
         case .kimi: return "Kimi Code / Moonshot API Key"
         case .cursor: return "Cursor Cookie header or token"
-        case .claude: return "Claude OAuth token or Admin API key"
+        case .claude: return "Claude OAuth token"
+        case .claudeAPI: return "Admin API key (sk-ant-admin...)"
         case .codex: return "Codex OAuth access token"
         case .copilot: return "GitHub OAuth token (ghu_... / gho_...)"
         case .opencode: return "OpenCode Go API Key"
@@ -921,103 +923,98 @@ private struct AIProviderConfigurationRow: View {
             }
 
             if isExpanded {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     Text(provider.credentialHint)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
-                        // Region selector for MiMo / GLM / Kimi (menu style to prevent horizontal overflow)
-                        if provider.supportsRegionSelection {
-                            GridRow {
-                                Text("Endpoint / Region").font(.caption).foregroundStyle(.secondary)
-                                Picker(
-                                    "Endpoint / Region",
-                                    selection: Binding(
-                                        get: { config.region },
-                                        set: { newRegion in
-                                            var updated = config
-                                            updated.region = newRegion
-                                            usageManager.updateConfig(updated)
-                                            Task { await usageManager.refresh(provider: provider, userInitiated: true) }
-                                        }
-                                    )
-                                ) {
-                                    ForEach(provider.availableRegions, id: \.id) { item in
-                                        Text(item.title).tag(item.id)
+                    // Region selector for MiMo / GLM / Kimi
+                    if provider.supportsRegionSelection {
+                        settingsField("Endpoint / Region") {
+                            Picker(
+                                "Endpoint / Region",
+                                selection: Binding(
+                                    get: { config.region },
+                                    set: { newRegion in
+                                        var updated = config
+                                        updated.region = newRegion
+                                        usageManager.updateConfig(updated)
+                                        Task { await usageManager.refresh(provider: provider, userInitiated: true) }
                                     }
+                                )
+                            ) {
+                                ForEach(provider.availableRegions, id: \.id) { item in
+                                    Text(item.title).tag(item.id)
                                 }
-                                .pickerStyle(.menu)
-                                .labelsHidden()
-                                .controlSize(.small)
                             }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .controlSize(.small)
                         }
+                    }
 
-                        // GitHub Copilot Device Flow Helper
-                        if provider == .copilot {
-                            copilotDeviceFlowSection
-                                .gridCellColumns(2)
-                        }
+                    if provider == .copilot {
+                        copilotDeviceFlowSection
+                    }
 
-                        // API Key / Token / Cookie input stored in PowerNotch Keychain
-                        GridRow {
-                            Text("API Key / Token Override:")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-
-                            HStack(spacing: 6) {
-                                Group {
-                                    if showPlainSecret {
-                                        TextField(secretPlaceholder, text: $secretInput)
-                                    } else {
-                                        SecureField(secretPlaceholder, text: $secretInput)
-                                    }
+                    // API Key / Token / Cookie stored in the PowerNotch Keychain
+                    settingsField(provider == .claudeAPI ? "Admin API Key" : "API Key / Token Override") {
+                        HStack(spacing: 6) {
+                            Group {
+                                if showPlainSecret {
+                                    TextField("", text: $secretInput, prompt: Text(secretPlaceholder))
+                                } else {
+                                    SecureField("", text: $secretInput, prompt: Text(secretPlaceholder))
                                 }
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 12, design: .monospaced))
+                            }
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(maxWidth: .infinity)
 
-                                Button {
-                                    showPlainSecret.toggle()
-                                } label: {
-                                    Image(systemName: showPlainSecret ? "eye.slash" : "eye")
+                            Button {
+                                showPlainSecret.toggle()
+                            } label: {
+                                Image(systemName: showPlainSecret ? "eye.slash" : "eye")
+                            }
+                            .buttonStyle(.borderless)
+                            .help(showPlainSecret ? "Hide secret" : "Show secret")
+
+                            Button("Save") {
+                                AIUsageKeychainStore.writeSecret(secretInput, for: provider)
+                                hasStoredSecret = AIUsageKeychainStore.readSecret(for: provider) != nil
+                                Task {
+                                    await usageManager.refresh(provider: provider, userInitiated: true)
                                 }
-                                .buttonStyle(.borderless)
-                                .help(showPlainSecret ? "Hide secret" : "Show secret")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(secretInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                                Button("Save") {
-                                    AIUsageKeychainStore.writeSecret(secretInput, for: provider)
-                                    hasStoredSecret = AIUsageKeychainStore.readSecret(for: provider) != nil
+                            if hasStoredSecret {
+                                Button("Clear", role: .destructive) {
+                                    secretInput = ""
+                                    AIUsageKeychainStore.writeSecret("", for: provider)
+                                    hasStoredSecret = false
                                     Task {
                                         await usageManager.refresh(provider: provider, userInitiated: true)
                                     }
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.bordered)
                                 .controlSize(.small)
-                                .disabled(secretInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                                if hasStoredSecret {
-                                    Button("Clear", role: .destructive) {
-                                        secretInput = ""
-                                        AIUsageKeychainStore.writeSecret("", for: provider)
-                                        hasStoredSecret = false
-                                        Task {
-                                            await usageManager.refresh(provider: provider, userInitiated: true)
-                                        }
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                }
                             }
                         }
+                    }
 
-                        // Custom Base URL override
-                        GridRow {
-                            Text("Custom Base URL (Optional):")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                    if provider.supportsMonthlyBudget {
+                        monthlyBudgetSection(config)
+                    }
+
+                    if provider.supportsCustomBaseURL {
+                        settingsField("Custom Base URL (Optional)") {
                             TextField(
-                                "Default official endpoint",
+                                "",
                                 text: Binding(
                                     get: { config.customBaseURL },
                                     set: { newURL in
@@ -1025,14 +1022,16 @@ private struct AIProviderConfigurationRow: View {
                                         updated.customBaseURL = newURL
                                         usageManager.updateConfig(updated)
                                     }
-                                )
+                                ),
+                                prompt: Text("Default official endpoint")
                             )
+                            .labelsHidden()
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11, design: .monospaced))
                         }
                     }
                 }
-                .padding(10)
+                .padding(12)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Color.primary.opacity(0.04))
@@ -1041,6 +1040,7 @@ private struct AIProviderConfigurationRow: View {
         }
         .padding(.vertical, 2)
         .onAppear {
+            budgetInput = usageManager.config(for: provider).monthlyBudget.map(Self.formatBudget) ?? ""
             if let existing = AIUsageKeychainStore.readSecret(for: provider) {
                 hasStoredSecret = true
                 secretInput = existing
@@ -1048,6 +1048,92 @@ private struct AIProviderConfigurationRow: View {
                 hasStoredSecret = false
             }
         }
+    }
+
+    /// Label above, control below: keeps long placeholders out of the label column.
+    private func settingsField<Content: View>(
+        _ title: String, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            content()
+        }
+    }
+
+    @ViewBuilder
+    private func monthlyBudgetSection(_ config: AIProviderConfig) -> some View {
+        settingsField("Monthly Budget (USD, optional)") {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    TextField("", text: $budgetInput, prompt: Text("None"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(width: 110)
+                        .onSubmit { saveBudget(config) }
+                    Button("Save") { saveBudget(config) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(Self.parseBudget(budgetInput) == config.monthlyBudget)
+
+                    if config.monthlyBudget != nil {
+                        Spacer(minLength: 12)
+                        Text("Show as")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Picker(
+                            "Show as",
+                            selection: Binding(
+                                get: { config.budgetDisplayMode ?? .number },
+                                set: { mode in
+                                    var updated = config
+                                    updated.budgetDisplayMode = mode
+                                    usageManager.updateConfig(updated)
+                                    Task { await usageManager.refresh(provider: provider, userInitiated: true) }
+                                }
+                            )
+                        ) {
+                            ForEach(AIBudgetDisplayMode.allCases, id: \.self) { mode in
+                                Text(mode.title).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .fixedSize()
+                    }
+                }
+                Text(config.monthlyBudget == nil
+                     ? "Without a budget, this month's spend is shown."
+                     : "Remaining = budget − this month's spend.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func saveBudget(_ config: AIProviderConfig) {
+        var updated = config
+        updated.monthlyBudget = Self.parseBudget(budgetInput)
+        budgetInput = updated.monthlyBudget.map(Self.formatBudget) ?? ""
+        guard updated != config else { return }
+        usageManager.updateConfig(updated)
+        Task { await usageManager.refresh(provider: provider, userInitiated: true) }
+    }
+
+    /// Empty, non-numeric, or non-positive input clears the budget.
+    private static func parseBudget(_ text: String) -> Double? {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "$", with: "")
+            .replacingOccurrences(of: ",", with: "")
+        guard let value = Double(cleaned), value > 0, value.isFinite else { return nil }
+        return value
+    }
+
+    private static func formatBudget(_ value: Double) -> String {
+        value.rounded() == value ? String(Int(value)) : String(format: "%.2f", value)
     }
 
     @ViewBuilder
