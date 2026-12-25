@@ -98,7 +98,7 @@ struct ContentView: View {
         if closedNowPlaying.row == .music || closedNowPlaying.row == .lyrics {
             return true
         }
-        if !coordinator.expandingView.show && enableAIUsageNotchTab && !vm.hideOnClosed {
+        if isShowingAIUsageClosedLiveActivity {
             return true
         }
         if !coordinator.expandingView.show
@@ -303,9 +303,7 @@ struct ContentView: View {
             // Sized as if the music wings were shown, so the lyric strip below a hardware notch keeps
             // its width when the wings give way to macOS's Now Playing capsule.
             chinWidth += (closedAIUsageBalancedLeftWidth + closedAIUsageEffectiveRightWidth + 20)
-        } else if !coordinator.expandingView.show && vm.notchState == .closed
-            && enableAIUsageNotchTab && !vm.hideOnClosed
-        {
+        } else if vm.notchState == .closed && isShowingAIUsageClosedLiveActivity {
             chinWidth += (closedAIUsageBalancedLeftWidth + closedAIUsageEffectiveRightWidth + 20)
         } else if !coordinator.expandingView.show && vm.notchState == .closed
             && (!musicManager.isPlaying && musicManager.isPlayerIdle) && Defaults[.showNotHumanFace]
@@ -934,7 +932,7 @@ struct ContentView: View {
                           LyricsOnlyClosedLiveActivity()
                               .frame(alignment: .center)
                               .transition(.opacity)
-                      } else if !coordinator.expandingView.show && vm.notchState == .closed && enableAIUsageNotchTab && !vm.hideOnClosed {
+                      } else if vm.notchState == .closed && isShowingAIUsageClosedLiveActivity {
                           AIUsageClosedLiveActivity()
                               .frame(alignment: .center)
                               .transition(.opacity)
