@@ -183,6 +183,7 @@
 		A17000000000000000000063 /* ClaudeAdminCostReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000064 /* ClaudeAdminCostReport.swift */; };
 		A1700000000000000000001B /* AIUsageMultiDeviceSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17000000000000000000009 /* AIUsageMultiDeviceSync.swift */; };
 		A18100000000000000000001 /* NotchPlaybackPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18100000000000000000002 /* NotchPlaybackPolicy.swift */; };
+		A18100000000000000000003 /* ClosedNowPlayingPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18100000000000000000004 /* ClosedNowPlayingPolicy.swift */; };
 		A18000000000000000000011 /* NetEaseMusicLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18000000000000000000001 /* NetEaseMusicLibrary.swift */; };
 		A18000000000000000000012 /* NetEaseMusicController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18000000000000000000002 /* NetEaseMusicController.swift */; };
 /* End PBXBuildFile section */
@@ -405,6 +406,7 @@
 		A17000000000000000000064 /* ClaudeAdminCostReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeAdminCostReport.swift; sourceTree = "<group>"; };
 		A17000000000000000000009 /* AIUsageMultiDeviceSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIUsageMultiDeviceSync.swift; sourceTree = "<group>"; };
 		A18100000000000000000002 /* NotchPlaybackPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchPlaybackPolicy.swift; sourceTree = "<group>"; };
+		A18100000000000000000004 /* ClosedNowPlayingPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClosedNowPlayingPolicy.swift; sourceTree = "<group>"; };
 		A18000000000000000000001 /* NetEaseMusicLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetEaseMusicLibrary.swift; sourceTree = "<group>"; };
 		A18000000000000000000002 /* NetEaseMusicController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetEaseMusicController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -939,6 +941,7 @@
 			isa = PBXGroup;
 			children = (
 				A18100000000000000000002 /* NotchPlaybackPolicy.swift */,
+				A18100000000000000000004 /* ClosedNowPlayingPolicy.swift */,
 				A18000000000000000000001 /* NetEaseMusicLibrary.swift */,
 			);
 			path = MediaCore;
@@ -1161,6 +1164,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A18100000000000000000001 /* NotchPlaybackPolicy.swift in Sources */,
+				A18100000000000000000003 /* ClosedNowPlayingPolicy.swift in Sources */,
 				A18000000000000000000011 /* NetEaseMusicLibrary.swift in Sources */,
 				A18000000000000000000012 /* NetEaseMusicController.swift in Sources */,
 				A47000000000000000000002 /* SQLiteReadOnlyOpener.swift in Sources */,
