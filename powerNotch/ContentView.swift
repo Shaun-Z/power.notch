@@ -448,9 +448,17 @@ struct ContentView: View {
                 + closedHorizontalPadding * 2
         }
         if isShowingLyricsOnlyClosedLiveActivity {
-            return max(0, vm.closedNotchSize.width - cornerRadiusInsets.closed.top) + closedHorizontalPadding * 2
+            return max(0, vm.closedNotchSize.width - cornerRadiusInsets.closed.top)
+                + (closedHorizontalPadding + lyricsOnlyCapClearance) * 2
         }
         return closedIdleInnerWidth + closedHorizontalPadding * 2
+    }
+
+    /// Extra room on each side of the Dynamic Island's lyrics-only capsule, so scrolling lyrics stay clear
+    /// of its round end caps. The lyric slot keeps its width; only the capsule grows.
+    private var lyricsOnlyCapClearance: CGFloat {
+        guard isDynamicIslandActive else { return 0 }
+        return max(0, closedVisualHeight / 2 - closedHorizontalPadding)
     }
 
     private var isShowingClosedAIUsageSummaryInCenter: Bool {
@@ -1100,6 +1108,7 @@ struct ContentView: View {
             .anchorPreference(key: NotchLyricAnchorKey.self, value: .bounds) {
                 NotchLyricAnchors(closed: $0)
             }
+            .padding(.horizontal, lyricsOnlyCapClearance)
     }
 
     @ViewBuilder
