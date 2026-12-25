@@ -355,6 +355,16 @@ struct FullscreenMenuBarDetectionTests {
         #expect(state(fullscreen: true, autoHide: 2, visibleInFullscreen: "0") != .absent)
     }
 
+    /// Only a missing key or `0`/`false` is confirmed; every other visibility value keeps the capsule.
+    @Test func unconfirmedVisibilityValuesKeepTheCapsule() {
+        for visible in rawCandidates where !["missing", "0", "false"].contains(visible.name) {
+            #expect(state(fullscreen: true, autoHide: 2, visibleInFullscreen: visible.value) != .absent,
+                    "visibleInFullscreen=\(visible.name)")
+        }
+        #expect(state(fullscreen: true, autoHide: 2, visibleInFullscreen: kCFBooleanFalse as Any) == .absent)
+        #expect(state(fullscreen: true, autoHide: 2, visibleInFullscreen: kCFBooleanTrue as Any) != .absent)
+    }
+
     /// Every auto-hide value other than the confirmed `2`, with every visibility value.
     @Test func otherAutoHideValuesKeepTheCapsule() {
         for autoHide in rawCandidates where autoHide.name != "2" {

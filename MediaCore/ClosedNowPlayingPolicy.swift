@@ -81,14 +81,11 @@ enum SystemNowPlayingCapsuleDetection {
         return signals.nowPlayingAuthorization == .integer(1) ? .present : .unknown
     }
 
-    /// Only the confirmed combination counts; any other value keeps duplicates hidden.
+    /// Only the confirmed values count: auto-hide `2`, and the visibility key missing or `0`/`false`
+    /// (a CFBoolean reads as `0`). Any other value keeps duplicates hidden.
     static func menuBarHidesInFullscreen(_ menuBar: MenuBarPreferences) -> Bool {
-        guard menuBar.autoHide == .integer(autoHideMenuBarInFullScreenOnly) else { return false }
-        switch menuBar.visibleInFullscreen {
-        case .missing: return true
-        case .integer(let value): return value != 1
-        case .unreadable: return false
-        }
+        menuBar.autoHide == .integer(autoHideMenuBarInFullScreenOnly)
+            && (menuBar.visibleInFullscreen == .missing || menuBar.visibleInFullscreen == .integer(0))
     }
 
     /// Reads the Now Playing switch through `copyValue(key, domain)`.
