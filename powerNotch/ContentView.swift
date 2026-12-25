@@ -27,6 +27,7 @@ struct ContentView: View {
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
     @ObservedObject var brightnessManager = BrightnessManager.shared
     @ObservedObject var volumeManager = VolumeManager.shared
+    @ObservedObject var nowPlayingCapsuleMonitor = SystemNowPlayingCapsuleMonitor.shared
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
     @State private var anyDropDebounceTask: Task<Void, Never>?
@@ -57,6 +58,8 @@ struct ContentView: View {
     @Default(.displayDynamicIslandShape) var displayDynamicIslandShape
 
     @Default(.enableLyrics) var enableLyrics
+
+    @Default(.hideNowPlayingDuplicatesInNotch) var hideNowPlayingDuplicatesInNotch
 
     @Default(.mediaColorStyle) var mediaColorStyle
 
@@ -92,10 +95,7 @@ struct ContentView: View {
         {
             return true
         }
-        if (!coordinator.expandingView.show || coordinator.expandingView.type == .music)
-            && (musicManager.isPlaying || !musicManager.isPlayerIdle)
-            && (coordinator.musicLiveActivityEnabled || isInlineMusicSneakPeekActive) && !vm.hideOnClosed
-        {
+        if closedNowPlaying.row == .music || closedNowPlaying.row == .lyrics {
             return true
         }
         if !coordinator.expandingView.show && enableAIUsageNotchTab && !vm.hideOnClosed {
@@ -299,10 +299,9 @@ struct ContentView: View {
             && vm.notchState == .closed && Defaults[.showPowerStatusNotifications]
         {
             chinWidth = 640
-        } else if (!coordinator.expandingView.show || coordinator.expandingView.type == .music)
-            && vm.notchState == .closed && (musicManager.isPlaying || !musicManager.isPlayerIdle)
-            && (coordinator.musicLiveActivityEnabled || isInlineMusicSneakPeekActive) && !vm.hideOnClosed
-        {
+        } else if vm.notchState == .closed && closedNowPlaying.isMusicActivityActive {
+            // Sized as if the music wings were shown, so the lyric strip below a hardware notch keeps
+            // its width when the wings give way to macOS's Now Playing capsule.
             chinWidth += (closedAIUsageBalancedLeftWidth + closedAIUsageEffectiveRightWidth + 20)
         } else if !coordinator.expandingView.show && vm.notchState == .closed
             && enableAIUsageNotchTab && !vm.hideOnClosed
@@ -334,40 +333,56 @@ struct ContentView: View {
             && Defaults[.sneakPeekStyles] == .inline
     }
 
+    /// Single source for the closed notch's media gates: which row shows, where lyrics go, and whether
+    /// the artwork and visualizer give way to macOS's own Now Playing capsule (macOS 27.3+).
+    private var closedNowPlaying: ClosedNowPlayingPolicy.Decision {
+        let expandingView: ClosedNowPlayingPolicy.ExpandingView
+        if !coordinator.expandingView.show {
+            expandingView = .none
+        } else if coordinator.expandingView.type == .music {
+            expandingView = .music
+        } else {
+            expandingView = .other
+        }
+        return ClosedNowPlayingPolicy.decide(ClosedNowPlayingPolicy.Input(
+            capsule: nowPlayingCapsuleMonitor.capsuleState(forScreenUUID: vm.screenUUID),
+            hidesDuplicates: hideNowPlayingDuplicatesInNotch,
+            musicLiveActivityEnabled: coordinator.musicLiveActivityEnabled,
+            isPlaying: musicManager.isPlaying,
+            isPlayerIdle: musicManager.isPlayerIdle,
+            expandingView: expandingView,
+            sneakPeekStyleIsInline: Defaults[.sneakPeekStyles] == .inline,
+            hideOnClosed: vm.hideOnClosed,
+            aiUsageEnabled: enableAIUsageNotchTab,
+            lyricsEnabled: enableLyrics,
+            hasLyrics: !musicManager.syncedLyrics.isEmpty
+                || !musicManager.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            hasPhysicalNotch: hasPhysicalNotch
+        ))
+    }
+
     private var hasActiveMusicLyrics: Bool {
-        enableLyrics
-            && musicManager.isPlaying
-            && (!musicManager.syncedLyrics.isEmpty
-                || !musicManager.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            && (coordinator.musicLiveActivityEnabled || isInlineMusicSneakPeekActive)
-            && !vm.hideOnClosed
+        closedNowPlaying.hasActiveLyrics
     }
 
     private var shouldShowClosedLyricsInNotch: Bool {
-        vm.notchState == .closed
-            && !hasPhysicalNotch
-            && hasActiveMusicLyrics
-            && (!coordinator.expandingView.show || coordinator.expandingView.type == .music)
+        vm.notchState == .closed && closedNowPlaying.lyrics == .inNotch
     }
 
     private var shouldShowClosedLyricsBelowNotch: Bool {
-        vm.notchState == .closed
-            && hasPhysicalNotch
-            && hasActiveMusicLyrics
+        vm.notchState == .closed && closedNowPlaying.lyrics == .belowNotch
     }
 
     private var isShowingMusicClosedLiveActivity: Bool {
-        (!coordinator.expandingView.show || coordinator.expandingView.type == .music)
-            && (musicManager.isPlaying || !musicManager.isPlayerIdle)
-            && (coordinator.musicLiveActivityEnabled || isInlineMusicSneakPeekActive)
-            && !vm.hideOnClosed
+        closedNowPlaying.row == .music
     }
 
     private var isShowingAIUsageClosedLiveActivity: Bool {
-        !coordinator.expandingView.show
-            && enableAIUsageNotchTab
-            && !vm.hideOnClosed
-            && !isShowingMusicClosedLiveActivity
+        closedNowPlaying.row == .aiUsage
+    }
+
+    private var isShowingLyricsOnlyClosedLiveActivity: Bool {
+        closedNowPlaying.row == .lyrics
     }
 
     private var isShowingSpecialClosedOverlay: Bool {
@@ -434,21 +449,18 @@ struct ContentView: View {
                 + closedLiveActivitySpacing * 2
                 + closedHorizontalPadding * 2
         }
+        if isShowingLyricsOnlyClosedLiveActivity {
+            return max(0, vm.closedNotchSize.width - cornerRadiusInsets.closed.top) + closedHorizontalPadding * 2
+        }
         return closedIdleInnerWidth + closedHorizontalPadding * 2
     }
 
     private var isShowingClosedAIUsageSummaryInCenter: Bool {
-        vm.notchState == .closed
-            && !hasPhysicalNotch
-            && enableAIUsageNotchTab
-            && !vm.hideOnClosed
-            && (!coordinator.expandingView.show || isInlineMusicSneakPeekActive)
-            && (isShowingAIUsageClosedLiveActivity
-                || (isShowingMusicClosedLiveActivity && !enableLyrics))
+        vm.notchState == .closed && closedNowPlaying.showsAIUsageSummaryInCenter
     }
 
     private var shouldShowFluidMusicRim: Bool {
-        enableAIUsageNotchTab && coordinator.musicLiveActivityEnabled && musicManager.isPlaying
+        closedNowPlaying.showsFluidMusicRim
     }
 
     private var resolvedFluidMusicRimColor: NSColor {
@@ -918,6 +930,10 @@ struct ContentView: View {
                       } else if vm.notchState == .closed && isShowingMusicClosedLiveActivity {
                           MusicLiveActivity()
                               .frame(alignment: .center)
+                      } else if vm.notchState == .closed && isShowingLyricsOnlyClosedLiveActivity {
+                          LyricsOnlyClosedLiveActivity()
+                              .frame(alignment: .center)
+                              .transition(.opacity)
                       } else if !coordinator.expandingView.show && vm.notchState == .closed && enableAIUsageNotchTab && !vm.hideOnClosed {
                           AIUsageClosedLiveActivity()
                               .frame(alignment: .center)
@@ -1057,6 +1073,13 @@ struct ContentView: View {
                     }
                 }
                 .frame(width: vm.closedNotchSize.width + -cornerRadiusInsets.closed.top)
+                // Lyrics reach the AI Usage center only while macOS's Now Playing capsule replaces
+                // the music wings; otherwise they sit in MusicLiveActivity's center.
+                .conditionalModifier(shouldShowClosedLyricsInNotch) { view in
+                    view.anchorPreference(key: NotchLyricAnchorKey.self, value: .bounds) {
+                        NotchLyricAnchors(closed: $0)
+                    }
+                }
 
             closedAIUsageRightWing(
                 side: side,
@@ -1067,6 +1090,18 @@ struct ContentView: View {
             height: closedRowHeight,
             alignment: .center
         )
+    }
+
+    /// The centered lyric slot alone, used while macOS's Now Playing capsule shows the artwork and
+    /// waveform. Same width as MusicLiveActivity's center so the lyrics do not move.
+    @ViewBuilder
+    func LyricsOnlyClosedLiveActivity() -> some View {
+        Rectangle()
+            .fill(liquidGlassNotch ? .clear : .black)
+            .frame(width: max(0, vm.closedNotchSize.width - cornerRadiusInsets.closed.top), height: closedRowHeight)
+            .anchorPreference(key: NotchLyricAnchorKey.self, value: .bounds) {
+                NotchLyricAnchors(closed: $0)
+            }
     }
 
     @ViewBuilder
