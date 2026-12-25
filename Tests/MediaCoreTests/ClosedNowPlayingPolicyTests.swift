@@ -275,6 +275,37 @@ struct SystemNowPlayingCapsuleDetectionTests {
         #expect(SystemPreferenceValue("2") == .unreadable)
         #expect(SystemPreferenceValue([2]) == .unreadable)
     }
+
+    /// A fraction is unexpected and must not be truncated into a value the rules trust (`0`, `2`).
+    @Test func fractionalNumbersAreUnreadable() {
+        for fraction in [0.5, 2.7, -0.5, Double.nan, Double.infinity] {
+            #expect(SystemPreferenceValue(fraction) == .unreadable, "\(fraction)")
+            #expect(SystemPreferenceValue(NSNumber(value: fraction)) == .unreadable, "\(fraction)")
+        }
+        #expect(SystemPreferenceValue(2.0) == .integer(2))
+    }
+
+    /// Neither the Now Playing switch nor the full-screen rule may restore the artwork on a fraction.
+    @Test func fractionsNeverMakeTheCapsuleAbsent() {
+        for fraction in [0.5, 2.7] {
+            let authorization = Detection.readNowPlayingAuthorization(using: reader([
+                authorizationPath: [Detection.nowPlayingActivityID: fraction],
+            ]))
+            #expect(authorization == .unreadable, "\(fraction)")
+            #expect(Detection.state(for: .init(osVersion: macOS27_3_1, nowPlayingAuthorization: authorization))
+                    != .absent, "\(fraction)")
+
+            for (autoHide, visible) in [(fraction, 0.0), (2.0, fraction)] {
+                let menuBar = Detection.readMenuBarPreferences(using: reader([
+                    autoHidePath: autoHide, visibleInFullscreenPath: visible,
+                ]))
+                #expect(Detection.state(for: .init(
+                    osVersion: macOS27_3_1, nowPlayingAuthorization: .integer(1),
+                    isScreenFullscreen: true, menuBar: menuBar
+                )) != .absent, "autoHide=\(autoHide) visible=\(visible)")
+            }
+        }
+    }
 }
 
 /// Q5 — the Now Playing switch in System Settings › Menu Bar › Live Activities (design R9).

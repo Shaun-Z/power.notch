@@ -13,7 +13,7 @@ enum SystemPreferenceValue: Equatable, Sendable {
     /// The key is not set (CFPreferences also reports a failed read this way).
     case missing
     case integer(Int)
-    /// Set, but not a number.
+    /// Set, but not a whole number.
     case unreadable
 
     init(_ raw: Any?) {
@@ -21,7 +21,11 @@ enum SystemPreferenceValue: Equatable, Sendable {
             self = .missing
             return
         }
-        guard let number = raw as? NSNumber else {
+        // Booleans and integers only; a fraction such as 0.5 must not read as 0.
+        guard let number = raw as? NSNumber,
+              number.doubleValue.isFinite,
+              number.doubleValue == number.doubleValue.rounded(.towardZero)
+        else {
             self = .unreadable
             return
         }
