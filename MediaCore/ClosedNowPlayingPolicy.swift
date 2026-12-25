@@ -8,21 +8,101 @@ enum SystemNowPlayingCapsuleState: Equatable, Sendable {
     case unknown
 }
 
+/// A preference read from another app's domain, reduced to what the capsule detection needs.
+enum SystemPreferenceValue: Equatable, Sendable {
+    /// The key is not set (CFPreferences also reports a failed read this way).
+    case missing
+    case integer(Int)
+    /// Set, but not a number.
+    case unreadable
+
+    init(_ raw: Any?) {
+        guard let raw else {
+            self = .missing
+            return
+        }
+        guard let number = raw as? NSNumber else {
+            self = .unreadable
+            return
+        }
+        self = .integer(number.intValue)
+    }
+}
+
 /// Pure part of the capsule detection: turns the signals the app can read into one capsule state.
 /// The app-side monitor gathers the signals; this type only decides.
 enum SystemNowPlayingCapsuleDetection {
     /// macOS 27.3 is the first release that shows the Now Playing capsule in the menu bar.
     static let minimumOSVersion = OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)
 
+    /// Where macOS keeps the per-activity switches of System Settings › Menu Bar › Live Activities.
+    /// Not a public API: read-only, and any unexpected shape falls back to keeping duplicates hidden.
+    static let liveActivitiesDomain = "com.apple.liveactivitiesd"
+    static let authorizationRecordsKey = "AppAuthorizationRecords"
+    static let nowPlayingActivityID = "com.apple.MediaRemoteUIService"
+
+    /// System Settings › Menu Bar › "Automatically hide and show the menu bar".
+    static let controlCenterDomain = "com.apple.controlcenter"
+    static let autoHideMenuBarKey = "AutoHideMenuBarOption"
+    /// Observed value for "In Full Screen Only" on macOS 27.3.1 (26C91).
+    static let autoHideMenuBarInFullScreenOnly = 2
+    /// Read from the global domain.
+    static let menuBarVisibleInFullscreenKey = "AppleMenuBarVisibleInFullscreen"
+    static let globalDomain = kCFPreferencesAnyApplication as String
+
+    struct MenuBarPreferences: Equatable, Sendable {
+        var autoHide: SystemPreferenceValue
+        var visibleInFullscreen: SystemPreferenceValue
+
+        static let unread = MenuBarPreferences(autoHide: .missing, visibleInFullscreen: .missing)
+    }
+
     struct Signals: Sendable {
         var osVersion: OperatingSystemVersion
-        // Further signals (the system Now Playing setting, per-screen menu bar visibility,
-        // the playback source) belong here once their behavior is confirmed.
+        /// The Now Playing switch in System Settings › Menu Bar › Live Activities.
+        var nowPlayingAuthorization: SystemPreferenceValue = .missing
+        /// This screen shows a native full-screen Space.
+        var isScreenFullscreen = false
+        var menuBar: MenuBarPreferences = .unread
+        // A playback-source signal belongs here if some source turns out not to get the capsule.
     }
 
     static func state(for signals: Signals) -> SystemNowPlayingCapsuleState {
         guard isAtLeast(signals.osVersion, minimumOSVersion) else { return .absent }
-        return .present
+        // Turning Now Playing off ends the activity at once; only `0` is trusted, as a negative signal.
+        if signals.nowPlayingAuthorization == .integer(0) { return .absent }
+        if signals.isScreenFullscreen && menuBarHidesInFullscreen(signals.menuBar) { return .absent }
+        // `1` only means the capsule may be shown (it is not rebuilt right after turning it back on).
+        return signals.nowPlayingAuthorization == .integer(1) ? .present : .unknown
+    }
+
+    /// Only the confirmed combination counts; any other value keeps duplicates hidden.
+    static func menuBarHidesInFullscreen(_ menuBar: MenuBarPreferences) -> Bool {
+        guard menuBar.autoHide == .integer(autoHideMenuBarInFullScreenOnly) else { return false }
+        switch menuBar.visibleInFullscreen {
+        case .missing: return true
+        case .integer(let value): return value != 1
+        case .unreadable: return false
+        }
+    }
+
+    /// Reads the Now Playing switch through `copyValue(key, domain)`.
+    static func readNowPlayingAuthorization(
+        using copyValue: (_ key: String, _ domain: String) -> Any?
+    ) -> SystemPreferenceValue {
+        guard let raw = copyValue(authorizationRecordsKey, liveActivitiesDomain) else { return .missing }
+        guard let records = raw as? [String: Any] else { return .unreadable }
+        return SystemPreferenceValue(records[nowPlayingActivityID])
+    }
+
+    /// Reads the menu bar auto-hide preferences through `copyValue(key, domain)`.
+    static func readMenuBarPreferences(
+        using copyValue: (_ key: String, _ domain: String) -> Any?
+    ) -> MenuBarPreferences {
+        MenuBarPreferences(
+            autoHide: SystemPreferenceValue(copyValue(autoHideMenuBarKey, controlCenterDomain)),
+            visibleInFullscreen: SystemPreferenceValue(copyValue(menuBarVisibleInFullscreenKey, globalDomain))
+        )
     }
 
     static func isAtLeast(_ version: OperatingSystemVersion, _ minimum: OperatingSystemVersion) -> Bool {

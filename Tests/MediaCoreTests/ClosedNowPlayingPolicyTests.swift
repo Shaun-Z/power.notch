@@ -224,9 +224,29 @@ struct ClosedNowPlayingPolicyTests {
     }
 }
 
+private typealias Detection = SystemNowPlayingCapsuleDetection
+
+private let macOS27_3_1 = OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 1)
+private let macOS26_6 = OperatingSystemVersion(majorVersion: 26, minorVersion: 6, patchVersion: 0)
+
+/// A preference reader backed by a dictionary keyed by "domain/key", as the monitor injects CFPreferences.
+private func reader(_ values: [String: Any]) -> (String, String) -> Any? {
+    { key, domain in values["\(domain)/\(key)"] }
+}
+
+private let authorizationPath = "\(Detection.liveActivitiesDomain)/\(Detection.authorizationRecordsKey)"
+private let autoHidePath = "\(Detection.controlCenterDomain)/\(Detection.autoHideMenuBarKey)"
+private let visibleInFullscreenPath = "\(Detection.globalDomain)/\(Detection.menuBarVisibleInFullscreenKey)"
+
+/// Raw values a preference could hold, by name, to read through the injected reader.
+private var rawCandidates: [(name: String, value: Any?)] { [
+    ("missing", nil), ("0", 0), ("1", 1), ("2", 2), ("3", 3), ("-1", -1), ("99", 99),
+    ("true", true), ("false", false), ("string", "2"), ("array", [2]),
+] }
+
 struct SystemNowPlayingCapsuleDetectionTests {
     private func state(_ major: Int, _ minor: Int, _ patch: Int = 0) -> SystemNowPlayingCapsuleState {
-        SystemNowPlayingCapsuleDetection.state(
+        Detection.state(
             for: .init(osVersion: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: patch))
         )
     }
@@ -239,10 +259,143 @@ struct SystemNowPlayingCapsuleDetectionTests {
         #expect(state(27, 2, 9) == .absent)
     }
 
-    @Test func macOS27_3AndLaterHaveTheCapsule() {
-        #expect(state(27, 3) == .present)
-        #expect(state(27, 3, 1) == .present)
-        #expect(state(27, 4) == .present)
-        #expect(state(28, 0) == .present)
+    /// Without any readable preference the capsule cannot be ruled out, so duplicates stay hidden.
+    @Test func macOS27_3AndLaterAssumeTheCapsule() {
+        for version in [(27, 3, 0), (27, 3, 1), (27, 4, 0), (28, 0, 0)] {
+            #expect(state(version.0, version.1, version.2) != .absent, "\(version)")
+        }
+    }
+
+    @Test func preferenceValuesAreReducedToIntegersOrUnreadable() {
+        #expect(SystemPreferenceValue(nil) == .missing)
+        #expect(SystemPreferenceValue(0) == .integer(0))
+        #expect(SystemPreferenceValue(-1) == .integer(-1))
+        #expect(SystemPreferenceValue(NSNumber(value: 2)) == .integer(2))
+        #expect(SystemPreferenceValue(kCFBooleanTrue as Any) == .integer(1))
+        #expect(SystemPreferenceValue("2") == .unreadable)
+        #expect(SystemPreferenceValue([2]) == .unreadable)
+    }
+}
+
+/// Q5 — the Now Playing switch in System Settings › Menu Bar › Live Activities (design R9).
+struct NowPlayingSwitchDetectionTests {
+    private func authorization(records: Any?) -> SystemPreferenceValue {
+        var values: [String: Any] = [:]
+        if let records { values[authorizationPath] = records }
+        return Detection.readNowPlayingAuthorization(using: reader(values))
+    }
+
+    private func state(_ authorization: SystemPreferenceValue, os: OperatingSystemVersion = macOS27_3_1)
+        -> SystemNowPlayingCapsuleState
+    {
+        Detection.state(for: .init(osVersion: os, nowPlayingAuthorization: authorization))
+    }
+
+    @Test func readsTheNowPlayingEntryOfTheAuthorizationRecords() {
+        #expect(authorization(records: [Detection.nowPlayingActivityID: 0]) == .integer(0))
+        #expect(authorization(records: [Detection.nowPlayingActivityID: 1]) == .integer(1))
+        #expect(authorization(records: ["com.example.other": 0]) == .missing)
+        #expect(authorization(records: nil) == .missing)
+        #expect(authorization(records: [Detection.nowPlayingActivityID: "0"]) == .unreadable)
+        #expect(authorization(records: [0, 1]) == .unreadable)
+        #expect(authorization(records: "records") == .unreadable)
+    }
+
+    @Test func switchedOffMeansNoCapsule() {
+        #expect(state(.integer(0)) == .absent)
+    }
+
+    @Test func switchedOnMeansTheCapsuleMayShow() {
+        #expect(state(.integer(1)) == .present)
+    }
+
+    @Test func anythingElseIsUnknown() {
+        for value: SystemPreferenceValue in [.missing, .unreadable, .integer(-1), .integer(2), .integer(99)] {
+            #expect(state(value) == .unknown, "\(value)")
+        }
+    }
+
+    @Test func systemsBeforeMacOS27_3IgnoreTheSwitch() {
+        for value: SystemPreferenceValue in [.missing, .unreadable, .integer(0), .integer(1), .integer(2)] {
+            #expect(state(value, os: macOS26_6) == .absent, "\(value)")
+        }
+    }
+}
+
+/// F8 — full screen with the menu bar hidden (design R8).
+struct FullscreenMenuBarDetectionTests {
+    private func menuBar(autoHide: Any?, visibleInFullscreen: Any?) -> Detection.MenuBarPreferences {
+        var values: [String: Any] = [:]
+        if let autoHide { values[autoHidePath] = autoHide }
+        if let visibleInFullscreen { values[visibleInFullscreenPath] = visibleInFullscreen }
+        return Detection.readMenuBarPreferences(using: reader(values))
+    }
+
+    private func state(
+        fullscreen: Bool, autoHide: Any?, visibleInFullscreen: Any?, os: OperatingSystemVersion = macOS27_3_1,
+        authorization: SystemPreferenceValue = .integer(1)
+    ) -> SystemNowPlayingCapsuleState {
+        Detection.state(for: .init(
+            osVersion: os,
+            nowPlayingAuthorization: authorization,
+            isScreenFullscreen: fullscreen,
+            menuBar: menuBar(autoHide: autoHide, visibleInFullscreen: visibleInFullscreen)
+        ))
+    }
+
+    @Test func fullscreenOnlyAutoHideWithoutVisibleMenuBarMeansNoCapsule() {
+        #expect(state(fullscreen: true, autoHide: 2, visibleInFullscreen: 0) == .absent)
+        #expect(state(fullscreen: true, autoHide: 2, visibleInFullscreen: nil) == .absent)
+        #expect(state(fullscreen: true, autoHide: 2, visibleInFullscreen: false) == .absent)
+    }
+
+    @Test func menuBarVisibleInFullscreenKeepsTheCapsule() {
+        #expect(state(fullscreen: true, autoHide: 2, visibleInFullscreen: 1) != .absent)
+        #expect(state(fullscreen: true, autoHide: 2, visibleInFullscreen: true) != .absent)
+        #expect(state(fullscreen: true, autoHide: 2, visibleInFullscreen: "0") != .absent)
+    }
+
+    /// Every auto-hide value other than the confirmed `2`, with every visibility value.
+    @Test func otherAutoHideValuesKeepTheCapsule() {
+        for autoHide in rawCandidates where autoHide.name != "2" {
+            for visible in rawCandidates {
+                #expect(
+                    state(fullscreen: true, autoHide: autoHide.value, visibleInFullscreen: visible.value) != .absent,
+                    "autoHide=\(autoHide.name) visibleInFullscreen=\(visible.name)"
+                )
+            }
+        }
+    }
+
+    @Test func notInFullscreenKeepsTheCapsule() {
+        for autoHide in rawCandidates {
+            for visible in rawCandidates {
+                #expect(
+                    state(fullscreen: false, autoHide: autoHide.value, visibleInFullscreen: visible.value) != .absent,
+                    "autoHide=\(autoHide.name) visibleInFullscreen=\(visible.name)"
+                )
+            }
+        }
+    }
+
+    /// When the full-screen rule does not apply, the screen keeps what the Now Playing switch says.
+    @Test func unmetRuleKeepsTheSwitchResult() {
+        #expect(state(fullscreen: false, autoHide: 2, visibleInFullscreen: 0, authorization: .integer(1)) == .present)
+        #expect(state(fullscreen: false, autoHide: 2, visibleInFullscreen: 0, authorization: .missing) == .unknown)
+        #expect(state(fullscreen: true, autoHide: 0, visibleInFullscreen: 0, authorization: .integer(0)) == .absent)
+    }
+
+    @Test func systemsBeforeMacOS27_3AreAlwaysAbsent() {
+        for fullscreen in [false, true] {
+            for autoHide in rawCandidates {
+                for visible in rawCandidates {
+                    #expect(
+                        state(fullscreen: fullscreen, autoHide: autoHide.value, visibleInFullscreen: visible.value,
+                              os: macOS26_6) == .absent,
+                        "fullscreen=\(fullscreen) autoHide=\(autoHide.name) visibleInFullscreen=\(visible.name)"
+                    )
+                }
+            }
+        }
     }
 }
