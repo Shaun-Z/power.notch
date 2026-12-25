@@ -399,3 +399,58 @@ struct FullscreenMenuBarDetectionTests {
         }
     }
 }
+
+/// U6 / U9 — the detection order of design §2.1: OS version, playback window, Now Playing switch,
+/// full screen, unreadable switch, otherwise present.
+struct CapsuleDetectionOrderTests {
+    private let hiddenMenuBar = Detection.MenuBarPreferences(autoHide: .integer(2), visibleInFullscreen: .integer(0))
+    private let shownMenuBar = Detection.MenuBarPreferences(autoHide: .integer(0), visibleInFullscreen: .integer(1))
+    private let authorizations: [SystemPreferenceValue] = [.missing, .unreadable, .integer(0), .integer(1), .integer(2)]
+
+    private func state(
+        os: OperatingSystemVersion = macOS27_3_1, playing: Bool = true, authorization: SystemPreferenceValue,
+        fullscreen: Bool, menuBar: Detection.MenuBarPreferences
+    ) -> SystemNowPlayingCapsuleState {
+        Detection.state(for: .init(
+            osVersion: os, isInPlaybackWindow: playing, nowPlayingAuthorization: authorization,
+            isScreenFullscreen: fullscreen, menuBar: menuBar
+        ))
+    }
+
+    @Test func beforeMacOS27_3EveryInputIsAbsent() {
+        for playing in [false, true] { for authorization in authorizations { for fullscreen in [false, true] {
+            for menuBar in [hiddenMenuBar, shownMenuBar, .unread] {
+                #expect(state(os: macOS26_6, playing: playing, authorization: authorization,
+                              fullscreen: fullscreen, menuBar: menuBar) == .absent)
+            }
+        } } }
+    }
+
+    @Test func outsideThePlaybackWindowIsAbsent() {
+        for authorization in authorizations { for fullscreen in [false, true] {
+            for menuBar in [hiddenMenuBar, shownMenuBar, .unread] {
+                #expect(state(playing: false, authorization: authorization,
+                              fullscreen: fullscreen, menuBar: menuBar) == .absent)
+            }
+        } }
+    }
+
+    @Test func switchedOffWinsWithoutTheFullscreenRule() {
+        #expect(state(authorization: .integer(0), fullscreen: false, menuBar: hiddenMenuBar) == .absent)
+        #expect(state(authorization: .integer(0), fullscreen: true, menuBar: shownMenuBar) == .absent)
+    }
+
+    @Test func fullscreenRuleWinsOverAnUnreadableSwitch() {
+        for authorization: SystemPreferenceValue in [.missing, .unreadable, .integer(2), .integer(1)] {
+            #expect(state(authorization: authorization, fullscreen: true, menuBar: hiddenMenuBar) == .absent,
+                    "\(authorization)")
+        }
+    }
+
+    @Test func otherwiseUnknownOrPresent() {
+        #expect(state(authorization: .missing, fullscreen: false, menuBar: hiddenMenuBar) == .unknown)
+        #expect(state(authorization: .unreadable, fullscreen: true, menuBar: shownMenuBar) == .unknown)
+        #expect(state(authorization: .integer(1), fullscreen: true, menuBar: shownMenuBar) == .present)
+        #expect(state(authorization: .integer(1), fullscreen: false, menuBar: hiddenMenuBar) == .present)
+    }
+}

@@ -59,6 +59,8 @@ enum SystemNowPlayingCapsuleDetection {
 
     struct Signals: Sendable {
         var osVersion: OperatingSystemVersion
+        /// Music is playing, or paused within the inactivity timeout (`isPlaying || !isPlayerIdle`).
+        var isInPlaybackWindow = true
         /// The Now Playing switch in System Settings › Menu Bar › Live Activities.
         var nowPlayingAuthorization: SystemPreferenceValue = .missing
         /// This screen shows a native full-screen Space.
@@ -67,8 +69,11 @@ enum SystemNowPlayingCapsuleDetection {
         // A playback-source signal belongs here if some source turns out not to get the capsule.
     }
 
+    /// Checked in order, first match wins (design §2.1).
     static func state(for signals: Signals) -> SystemNowPlayingCapsuleState {
         guard isAtLeast(signals.osVersion, minimumOSVersion) else { return .absent }
+        // No music activity to deduplicate outside the playback window.
+        guard signals.isInPlaybackWindow else { return .absent }
         // Turning Now Playing off ends the activity at once; only `0` is trusted, as a negative signal.
         if signals.nowPlayingAuthorization == .integer(0) { return .absent }
         if signals.isScreenFullscreen && menuBarHidesInFullscreen(signals.menuBar) { return .absent }

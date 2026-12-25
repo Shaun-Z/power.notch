@@ -11,7 +11,7 @@ import Foundation
 /// Reports, per screen, whether macOS shows its own Now Playing capsule in that screen's menu bar
 /// (macOS 27.3 and later). The decision itself lives in `SystemNowPlayingCapsuleDetection`; this type
 /// only gathers the signals:
-/// - the OS version;
+/// - the OS version and whether music is in its playback window;
 /// - the Now Playing switch in System Settings › Menu Bar › Live Activities, read on play, pause,
 ///   resume and track changes, and polled while duplicates may be hidden;
 /// - whether a screen shows a native full-screen Space, with the menu bar auto-hide preferences
@@ -68,8 +68,10 @@ final class SystemNowPlayingCapsuleMonitor: ObservableObject {
     }
 
     private func signals(forScreenUUID screenUUID: String?) -> SystemNowPlayingCapsuleDetection.Signals {
-        SystemNowPlayingCapsuleDetection.Signals(
+        let music = MusicManager.shared
+        return SystemNowPlayingCapsuleDetection.Signals(
             osVersion: osVersion,
+            isInPlaybackWindow: music.isPlaying || !music.isPlayerIdle,
             nowPlayingAuthorization: nowPlayingAuthorization,
             isScreenFullscreen: screenUUID.flatMap { fullscreenScreens[$0] } ?? false,
             menuBar: menuBar
