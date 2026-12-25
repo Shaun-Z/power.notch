@@ -630,7 +630,7 @@ struct Media: View {
                     .disabled(!coordinator.musicLiveActivityEnabled)
                     VStack(alignment: .leading, spacing: 8) {
                         Text(
-                            "macOS shows the album art and a waveform for Now Playing in the menu bar. powerNotch keeps lyrics and other details in the notch and leaves out what the menu bar already shows. Turn this off if you've hidden Now Playing in the menu bar."
+                            "macOS shows the album art and a waveform for Now Playing in the menu bar. powerNotch keeps lyrics and other details in the notch and leaves out what the menu bar already shows. Turn this off if Now Playing doesn't appear in your menu bar."
                         )
                         .foregroundStyle(.secondary)
                         .font(.caption)
