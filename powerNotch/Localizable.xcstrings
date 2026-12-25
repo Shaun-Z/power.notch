@@ -10523,6 +10523,9 @@
         }
       }
     },
+    "Hide artwork and visualizer while macOS shows Now Playing" : {
+
+    },
     "Hide completed reminders" : {
       "localizations" : {
         "ar" : {
@@ -12067,6 +12070,9 @@
     "Liquid Glass" : {
 
     },
+    "Live Activities Settings…" : {
+
+    },
     "Live Usage & Balances" : {
 
     },
@@ -12369,6 +12375,9 @@
           }
         }
       }
+    },
+    "macOS shows the album art and a waveform for Now Playing in the menu bar. powerNotch keeps lyrics and other details in the notch and leaves out what the menu bar already shows. Turn this off if you've hidden Now Playing in the menu bar." : {
+
     },
     "Made with 🫶🏻 by not so boring not.people" : {
       "localizations" : {

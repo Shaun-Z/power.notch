@@ -623,6 +623,26 @@ struct Media: View {
                     "Show music live activity",
                     isOn: $coordinator.musicLiveActivityEnabled.animation()
                 )
+                if SystemNowPlayingCapsuleMonitor.systemShowsCapsule {
+                    Defaults.Toggle(key: .hideNowPlayingDuplicatesInNotch) {
+                        Text("Hide artwork and visualizer while macOS shows Now Playing")
+                    }
+                    .disabled(!coordinator.musicLiveActivityEnabled)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(
+                            "macOS shows the album art and a waveform for Now Playing in the menu bar. powerNotch keeps lyrics and other details in the notch and leaves out what the menu bar already shows. Turn this off if you've hidden Now Playing in the menu bar."
+                        )
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                        Button("Live Activities Settings…") {
+                            if let url = URL(
+                                string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension?LiveActivities"
+                            ) {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    }
+                }
                 Defaults.Toggle(key: .enableLyrics) {
                     HStack {
                         Text("Show lyrics")
