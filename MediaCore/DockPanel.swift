@@ -157,6 +157,75 @@ struct DockPanel: Equatable, Sendable {
     }
 }
 
+/// When the notch's window goes below the Dock's. It is above it otherwise.
+enum DockLayering {
+    /// From the display's edge. More than the Dock takes up with its largest icons.
+    static let hidingDockReach: CGFloat = 160
+    /// The size of the largest magnified icons, for when the setting cannot be read.
+    static let largestIcon: CGFloat = 128
+    /// How much more of the display the Dock takes up than its icons do.
+    private static let iconMargin: CGFloat = 23
+
+    /// A Dock that hides by itself comes out over the notch. Nothing reliable tells when it does, so the notch
+    /// is below it all the time.
+    /// - Parameters:
+    ///   - pill: the closed notch's complete outline, in display-local coordinates.
+    ///   - dockEdge: `nil` when it is not known. Then it may be any of the three.
+    static func isBelowHidingDock(
+        pill: CGRect, displaySize: CGSize, menuBarHeight: CGFloat, dockEdge: NotchEdge?
+    ) -> Bool {
+        guard !coversMenuBar(pill, height: menuBarHeight) else { return false }
+        return (dockEdge.map { [$0] } ?? [.bottom, .left, .right]).contains { edge in
+            let distance = switch edge {
+            case .bottom: displaySize.height - pill.maxY
+            case .left: pill.minX
+            case .right: displaySize.width - pill.maxX
+            case .top: CGFloat.infinity
+            }
+            return distance < hidingDockReach
+        }
+    }
+
+    /// Below the Dock the menu bar would cover the notch as well.
+    private static func coversMenuBar(_ pill: CGRect, height: CGFloat) -> Bool { pill.minY <= 0 || pill.minY < height }
+
+    /// Where a Dock that enlarges the icons under the pointer can be, in display-local coordinates.
+    struct Magnification: Equatable, Sendable {
+        /// The pointer enlarges the icons once it is here.
+        var dock: CGRect
+        /// Enlarged icons stay inside.
+        var icons: CGRect
+
+        /// `nil` when no icon can reach the closed notch, or when the notch has to stay where it is.
+        init?(pill: CGRect, area: NotchDisplayArea, iconSize: CGFloat, menuBarHeight: CGFloat) {
+            guard let edge = area.dockEdge, !coversMenuBar(pill, height: menuBarHeight) else { return nil }
+            let iconSize = iconSize.isFinite && iconSize > 0 ? iconSize : largestIcon
+            let length = edge.isVertical ? area.size.height : area.size.width
+            let ends = area.dock?.ends ?? (start: 0, end: length)
+            func strip(_ depth: CGFloat, from start: CGFloat, to end: CGFloat) -> CGRect {
+                switch edge {
+                case .left: CGRect(x: 0, y: start, width: depth, height: end - start)
+                case .right: CGRect(x: area.size.width - depth, y: start, width: depth, height: end - start)
+                case .bottom, .top: CGRect(x: start, y: area.size.height - depth, width: end - start, height: depth)
+                }
+            }
+            dock = strip(area.insets[edge], from: ends.start, to: ends.end)
+            // The Dock grows at both ends as well.
+            icons = strip(
+                max(area.insets[edge], iconSize + iconMargin),
+                from: max(0, ends.start - iconSize), to: min(length, ends.end + iconSize)
+            )
+            guard icons.intersects(pill) else { return nil }
+        }
+
+        /// - Parameter wasBelow: the pointer may follow an enlarged icon out of the Dock.
+        func isBelow(pointer: CGPoint, wasBelow: Bool) -> Bool {
+            // On the last row of pixels the pointer can be exactly at the display's edge.
+            (wasBelow ? icons : dock).insetBy(dx: -1, dy: -1).contains(pointer)
+        }
+    }
+}
+
 /// The macOS versions on which the private Dock query has been checked against what is on the screen.
 /// Everywhere else the notch only uses the public visible frame.
 enum DockQuerySupport {

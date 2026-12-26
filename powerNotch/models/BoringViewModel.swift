@@ -76,6 +76,12 @@ class BoringViewModel: NSObject, ObservableObject {
     /// The Dock as it is now, also while an open card keeps the place it was opened at.
     @Published private(set) var dockPanel: DockPanel?
 
+    /// Called after the notch's window has to go below the Dock's or come back above it.
+    var onDockLayerChange: (() -> Void)?
+    private lazy var dockLayer = NotchDockLayer { [weak self] in self?.onDockLayerChange?() }
+    /// Set until the card has closed.
+    private var closingTask: Task<Void, Never>?
+
     var isMoved: Bool { windowLayout != nil }
 
     /// True in Move mode, which `NotchMoveController` runs.
@@ -295,6 +301,8 @@ class BoringViewModel: NSObject, ObservableObject {
         updateDockPanel()
         guard notchState == .closed else { return }
         updateDisplayArea()
+        // What the Dock does with its icons may have changed without moving the notch.
+        updateDockLayer()
         // A glide on its way looks up the place once more when it ends.
         guard glideTask == nil else { return }
         guard drag == nil, !coordinator.isScreenLocked, windowLayout != nil,
@@ -313,6 +321,15 @@ class BoringViewModel: NSObject, ObservableObject {
            case .panel(let shown) = DockObserver.shared.state(on: screen)
         { panel = shown }
         if dockPanel != panel { dockPanel = panel }
+    }
+
+    var isBelowDock: Bool { dockLayer.isBelowDock }
+
+    /// An open card, and a pill that can be dragged, stay above the Dock.
+    private func updateDockLayer() {
+        let isRaised = notchState == .open || closingTask != nil || isInMoveMode
+        let screen = isMoved ? NSScreen.screens.first { $0.displayUUID == screenUUID } : nil
+        dockLayer.update(pill: isRaised ? nil : windowLayout?.closed.frame, area: displayArea, on: screen)
     }
 
     private func updateDisplayArea() {
@@ -344,6 +361,7 @@ class BoringViewModel: NSObject, ObservableObject {
                 if notchState == .closed { notchSize = closedNotchSize }
             }
         }
+        updateDockLayer()
         onWindowLayoutChange?()
     }
 
@@ -461,6 +479,7 @@ class BoringViewModel: NSObject, ObservableObject {
         cancelGlide()
         refreshPlacement()
         isInMoveMode = true
+        updateDockLayer()
     }
 
     /// The closed notch at the origin, in display-local coordinates.
@@ -566,6 +585,7 @@ class BoringViewModel: NSObject, ObservableObject {
         drag = nil
         isDragging = false
         isInMoveMode = false
+        updateDockLayer()
         let current = windowLayout?.closed.frame
         let target = currentWindowLayout()?.closed.frame
         if animated, wasDragged, notchState == .closed, !coordinator.isScreenLocked, !isSamePlace(current, target) {
@@ -641,6 +661,9 @@ class BoringViewModel: NSObject, ObservableObject {
         self.physicalNotchSize = currentPhysicalNotchSize()
         self.notchSize = openNotchSize
         self.notchState = .open
+        closingTask?.cancel()
+        closingTask = nil
+        updateDockLayer()
         
         // Force music information update when notch is opened
         MusicManager.shared.forceUpdate()
@@ -657,7 +680,15 @@ class BoringViewModel: NSObject, ObservableObject {
         self.closedNotchSize = self.notchSize
         self.physicalNotchSize = currentPhysicalNotchSize()
         self.notchState = .closed
-        if wasOpen { followDockAfterClosing() }
+        if wasOpen {
+            closingTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(NotchLyricMotion.closeFlightDuration))
+                guard !Task.isCancelled, let self else { return }
+                self.closingTask = nil
+                self.updateDockLayer()
+            }
+            followDockAfterClosing()
+        }
         self.isBatteryPopoverActive = false
         self.coordinator.sneakPeek.show = false
         self.edgeAutoOpenActive = false

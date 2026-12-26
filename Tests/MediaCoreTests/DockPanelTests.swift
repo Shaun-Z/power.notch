@@ -545,3 +545,90 @@ private let origin = NotchClosedPlacement(
     #expect(DockSeam.stops(depth: 0, line: 3, start: 0, amount: 1).isEmpty)
     #expect(DockSeam.stops(depth: 2, line: 3, start: 15, amount: 1).allSatisfy { (0...1).contains($0.location) })
 }
+
+private func isBelowHidingDock(_ pill: CGRect, _ edge: NotchEdge?, menuBar: CGFloat = 30) -> Bool {
+    DockLayering.isBelowHidingDock(pill: pill, displaySize: display, menuBarHeight: menuBar, dockEdge: edge)
+}
+
+@Test func aHidingDockCoversEveryPillItCanReach() {
+    // At the bottom edge, 40pt above it, and just out of reach.
+    #expect(isBelowHidingDock(CGRect(x: 500, y: 940, width: 200, height: 30), .bottom))
+    #expect(isBelowHidingDock(CGRect(x: 500, y: 900, width: 200, height: 30), .bottom))
+    #expect(isBelowHidingDock(CGRect(x: 500, y: 781, width: 200, height: 30), .bottom))
+    #expect(!isBelowHidingDock(CGRect(x: 500, y: 780, width: 200, height: 30), .bottom))
+    // At a side.
+    #expect(isBelowHidingDock(CGRect(x: 159, y: 400, width: 200, height: 30), .left))
+    #expect(!isBelowHidingDock(CGRect(x: 160, y: 400, width: 200, height: 30), .left))
+    #expect(isBelowHidingDock(CGRect(x: 1049, y: 400, width: 200, height: 30), .right))
+    #expect(!isBelowHidingDock(CGRect(x: 1048, y: 400, width: 200, height: 30), .right))
+    #expect(!isBelowHidingDock(CGRect(x: 0, y: 400, width: 200, height: 30), .bottom))
+}
+
+@Test func anUnknownDockEdgeCanBeAnyOfThree() {
+    for pill in [
+        CGRect(x: 500, y: 940, width: 200, height: 30), CGRect(x: 0, y: 400, width: 200, height: 30),
+        CGRect(x: 1208, y: 400, width: 200, height: 30),
+    ] { #expect(isBelowHidingDock(pill, nil)) }
+    #expect(!isBelowHidingDock(CGRect(x: 500, y: 400, width: 200, height: 30), nil))
+}
+
+@Test func aPillOnTheMenuBarStaysAboveIt() {
+    #expect(!isBelowHidingDock(CGRect(x: 0, y: 0, width: 200, height: 30), .left))
+    #expect(!isBelowHidingDock(CGRect(x: 0, y: 29, width: 200, height: 30), .left))
+    #expect(isBelowHidingDock(CGRect(x: 0, y: 30, width: 200, height: 30), .left))
+    #expect(!isBelowHidingDock(CGRect(x: 0, y: 0, width: 200, height: 30), .left, menuBar: 0))
+}
+
+@Test func magnifiedIconsAreNotCovered() throws {
+    let area = NotchDisplayArea(size: display, visibleFrame: .zero, dock: state(241, 892, 925, 78, 2))
+    let pill = CGRect(x: 500, y: 865, width: 200, height: 30)
+    func magnification(_ pill: CGRect, _ size: CGFloat = 128) -> DockLayering.Magnification? {
+        .init(pill: pill, area: area, iconSize: size, menuBarHeight: 30)
+    }
+    let near = try #require(magnification(pill))
+    #expect(near.dock == CGRect(x: 242, y: 892, width: 923, height: 78))
+    #expect(near.icons == CGRect(x: 114, y: 819, width: 1179, height: 151))
+
+    // Only the Dock itself enlarges its icons; after that the pointer may follow one of them.
+    let onDock = CGPoint(x: 600, y: 930), onIcon = CGPoint(x: 600, y: 850), above = CGPoint(x: 600, y: 800)
+    #expect(near.isBelow(pointer: onDock, wasBelow: false))
+    #expect(!near.isBelow(pointer: onIcon, wasBelow: false))
+    #expect(near.isBelow(pointer: onIcon, wasBelow: true))
+    #expect(!near.isBelow(pointer: above, wasBelow: true))
+    #expect(near.isBelow(pointer: CGPoint(x: 600, y: 970), wasBelow: false))
+    #expect(!near.isBelow(pointer: CGPoint(x: 100, y: 930), wasBelow: false))
+
+    // Out of reach, or next to the Dock.
+    #expect(magnification(CGRect(x: 500, y: 780, width: 200, height: 30)) == nil)
+    #expect(magnification(CGRect(x: 0, y: 940, width: 100, height: 30)) == nil)
+    // Icons smaller than the Dock's own do not make it smaller.
+    #expect(magnification(pill, 16)?.icons.height == 78)
+    #expect(magnification(pill, .nan)?.icons == near.icons)
+}
+
+@Test func magnificationNeedsADockThatIsShown() {
+    let pill = CGRect(x: 500, y: 865, width: 200, height: 30)
+    let hidden = NotchDisplayArea(
+        size: display, visibleFrame: CGRect(x: 0, y: 30, width: 1408, height: 862), dock: .unknown, dockHides: true
+    )
+    #expect(DockLayering.Magnification(pill: pill, area: hidden, iconSize: 128, menuBarHeight: 30) == nil)
+    // Where only the line is known, the Dock can be anywhere along it.
+    let line = NotchDisplayArea(size: display, visibleFrame: CGRect(x: 0, y: 30, width: 1408, height: 862))
+    #expect(DockLayering.Magnification(pill: pill, area: line, iconSize: 128, menuBarHeight: 30)?.dock.width == 1408)
+}
+
+@Test func aSideDockIsMagnifiedSideways() throws {
+    for (state, dock, icons) in [
+        (state(0, 258, 56, 484, 3), CGRect(x: 0, y: 259, width: 56, height: 482), CGRect(x: 0, y: 159, width: 123, height: 682)),
+        (state(1352, 258, 56, 484, 4), CGRect(x: 1352, y: 259, width: 56, height: 482), CGRect(x: 1285, y: 159, width: 123, height: 682)),
+    ] {
+        let area = NotchDisplayArea(size: display, visibleFrame: .zero, dock: state)
+        let pill = CGRect(x: dock.minX == 0 ? 53 : 1155, y: 400, width: 200, height: 30)
+        let zones = try #require(DockLayering.Magnification(pill: pill, area: area, iconSize: 100, menuBarHeight: 30))
+        #expect(zones.dock == dock)
+        #expect(zones.icons == icons)
+        // The menu bar would cover it.
+        let top = CGRect(x: pill.minX, y: 0, width: 200, height: 30)
+        #expect(DockLayering.Magnification(pill: top, area: area, iconSize: 100, menuBarHeight: 30) == nil)
+    }
+}

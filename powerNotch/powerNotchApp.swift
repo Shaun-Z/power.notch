@@ -259,6 +259,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self.dragDetectors[uuid]?.notchRegion = viewModel.dropRegion(on: screen)
         }
 
+        let updateLevel = { [weak window, weak viewModel] in
+            guard let window, let viewModel else { return }
+            window.level = viewModel.isBelowDock ? NotchDockLayer.levelBelowDock : NotchDockLayer.normalLevel
+        }
+        viewModel.onDockLayerChange = updateLevel
+        updateLevel()
+
         window.orderFrontRegardless()
         NotchSpaceManager.shared.notchSpace.windows.insert(window)
 

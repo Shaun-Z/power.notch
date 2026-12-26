@@ -14,7 +14,13 @@ final class DockObserver: NSObject {
     /// Whether the Dock hides by itself, from its own preferences. Unreadable counts as no.
     private(set) var hidesAutomatically = false
 
-    private static let autohideKey = "autohide"
+    /// The size of icons under the pointer, or `nil` while the Dock does not enlarge them.
+    private(set) var magnifiedIconSize: CGFloat?
+    /// The Dock's edge from its preferences. Missing until the user has chosen one.
+    private(set) var preferredEdge: NotchEdge?
+
+    private static let autohideKey = "autohide", magnificationKey = "magnification"
+    private static let iconSizeKey = "largesize", orientationKey = "orientation"
     private let dockDefaults = UserDefaults(suiteName: "com.apple.dock")
 
     private typealias MainConnection = @convention(c) () -> Int32
@@ -44,9 +50,12 @@ final class DockObserver: NSObject {
     private override init() {
         super.init()
         // The Dock's rect can change before the preference does, so that has to be watched as well.
-        dockDefaults?.addObserver(self, forKeyPath: Self.autohideKey, options: [], context: nil)
+        for key in [Self.autohideKey, Self.magnificationKey, Self.iconSizeKey, Self.orientationKey] {
+            dockDefaults?.addObserver(self, forKeyPath: key, options: [], context: nil)
+        }
         setUpDockQuery()
         read()
+        readPreferences()
         // While the Dock hides itself, neither number is used until it stops.
         trust = DockTrust(agrees: !hidesAutomatically && agreesWithVisibleFrames)
     }
@@ -84,6 +93,7 @@ final class DockObserver: NSObject {
     /// Reads the Dock again after the displays or their visible frames changed.
     func refresh() {
         if read() { compareLater(trust.dockDidChange()) }
+        readPreferences()
         guard !hidesAutomatically else { return trust.suspend() }
         if let check = trust.displaysDidChange(agrees: agreesWithVisibleFrames) { compareLater(check) }
     }
@@ -100,9 +110,26 @@ final class DockObserver: NSObject {
     }
 
     private func dockDidChange() {
-        guard read() else { return }
-        compareLater(trust.dockDidChange())
-        onChange?()
+        let hasMoved = read(), hasNewPreferences = readPreferences()
+        if hasMoved { compareLater(trust.dockDidChange()) }
+        if hasMoved || hasNewPreferences { onChange?() }
+    }
+
+    /// What does not say anything about where the Dock is now.
+    @discardableResult
+    private func readPreferences() -> Bool {
+        let old = (magnifiedIconSize, preferredEdge)
+        magnifiedIconSize = dockDefaults?.bool(forKey: Self.magnificationKey) == true
+            ? (dockDefaults?.object(forKey: Self.iconSizeKey) as? NSNumber).map { CGFloat($0.doubleValue) }
+                ?? DockLayering.largestIcon
+            : nil
+        preferredEdge = switch dockDefaults?.string(forKey: Self.orientationKey) {
+        case "bottom": .bottom
+        case "left": .left
+        case "right": .right
+        default: nil
+        }
+        return old != (magnifiedIconSize, preferredEdge)
     }
 
     @discardableResult
