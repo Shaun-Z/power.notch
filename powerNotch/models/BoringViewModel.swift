@@ -68,6 +68,7 @@ class BoringViewModel: NSObject, ObservableObject {
     /// content move in one frame.
     var onWindowLayoutChange: (() -> Void)?
     private var surfaceMetrics: NotchLayoutMetrics?
+    private var returnToOriginTask: Task<Void, Never>?
 
     var isMoved: Bool { windowLayout != nil }
 
@@ -254,6 +255,8 @@ class BoringViewModel: NSObject, ObservableObject {
 
     /// Recomputes where the notch belongs from the stored record, the current sizes and the display.
     func refreshPlacement() {
+        if coordinator.isScreenLocked { cancelReturnToOrigin() }
+        guard returnToOriginTask == nil else { return }
         let layout = currentWindowLayout()
         guard layout != windowLayout else { return }
         let wasMoved = isMoved
@@ -264,6 +267,53 @@ class BoringViewModel: NSObject, ObservableObject {
             if notchState == .closed { notchSize = closedNotchSize }
         }
         onWindowLayoutChange?()
+    }
+
+    /// Closes the notch if needed, glides it back to the top center and forgets its stored place.
+    func returnToOrigin() {
+        guard isMoved, returnToOriginTask == nil, let uuid = screenUUID else { return }
+        let wasOpen = notchState == .open
+        if wasOpen { close() }
+        guard notchState == .closed else { return }
+
+        returnToOriginTask = Task { @MainActor [weak self] in
+            if wasOpen {
+                try? await Task.sleep(for: .seconds(NotchLyricMotion.closeFlightDuration))
+            }
+            guard !Task.isCancelled, let self else { return }
+            Defaults[.displayNotchPlacement][uuid] = nil
+            if let layout = self.windowLayout, let screen = NSScreen.screen(withUUID: uuid) {
+                let returning = layout.returning(
+                    toOrigin: NotchPlacementGeometry.originFrame(
+                        displaySize: screen.frame.size, surfaceSize: layout.closed.frame.size
+                    ),
+                    windowFrame: NotchPlacementGeometry.originFrame(
+                        displaySize: screen.frame.size, surfaceSize: windowSize
+                    )
+                )
+                self.windowLayout = returning
+                self.onWindowLayoutChange?()
+                try? await Task.sleep(for: .seconds(NotchLyricMotion.closeFlightDuration))
+                guard !Task.isCancelled else { return }
+                if returning.surfacePin(isOpen: false) != .init(x: screen.frame.width / 2, y: 0) {
+                    // The surface changes the side it is pinned to without moving: do not animate that.
+                    var pinnedToTop = returning
+                    pinnedToTop.closed.edge = nil
+                    pinnedToTop.open.growth = .down
+                    withTransaction(\.disablesAnimations, true) { self.windowLayout = pinnedToTop }
+                    self.onWindowLayoutChange?()
+                    try? await Task.sleep(for: .milliseconds(20))
+                    guard !Task.isCancelled else { return }
+                }
+            }
+            self.returnToOriginTask = nil
+            self.refreshPlacement()
+        }
+    }
+
+    private func cancelReturnToOrigin() {
+        returnToOriginTask?.cancel()
+        returnToOriginTask = nil
     }
 
     private func currentWindowLayout() -> NotchWindowLayout? {
@@ -342,6 +392,10 @@ class BoringViewModel: NSObject, ObservableObject {
     }
 
     func open() {
+        if returnToOriginTask != nil {
+            cancelReturnToOrigin()
+            refreshPlacement()
+        }
         self.physicalNotchSize = currentPhysicalNotchSize()
         self.notchSize = openNotchSize
         self.notchState = .open

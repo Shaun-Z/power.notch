@@ -808,12 +808,20 @@ struct ContentView: View {
                         }
                     }
                     .contextMenu {
+                        Button("Return to Original Position") {
+                            vm.returnToOrigin()
+                        }
+                        .disabled(!vm.isMoved)
                         Button("Settings") {
                             DispatchQueue.main.async {
                                 SettingsWindowController.shared.showWindow()
                             }
                         }
                         .keyboardShortcut(KeyEquivalent(","), modifiers: .command)
+                        Toggle("Liquid Glass", isOn: Binding(
+                            get: { liquidGlassNotch },
+                            set: { LiquidGlassAppearance.setEnabled($0) }
+                        ))
                         //                    Button("Edit") { // Doesnt work....
                         //                        let dn = DynamicNotch(content: EditPanelView())
                         //                        dn.toggle()

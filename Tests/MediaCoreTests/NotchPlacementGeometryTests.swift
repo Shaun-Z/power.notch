@@ -495,6 +495,26 @@ private func legacy(_ override: Bool?, _ all: Bool?, tuned: Bool, physical: Bool
     }
 }
 
+@Test func returningCoversTheWholeWayBack() throws {
+    let originWindow = Geometry.originFrame(displaySize: external, surfaceSize: CGSize(width: 720, height: 276))
+    for edge in [nil] + NotchEdge.allCases.map(Optional.some) {
+        for y in [0.2, 0.9] {
+            let layout = try #require(Geometry.windowLayout(
+                record: .init(x: 0.1, y: y, attachedEdge: edge), mode: .auto,
+                closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area(),
+                physicalNotch: nil, windowMargin: CGSize(width: 18, height: 26)
+            ))
+            let returning = layout.returning(toOrigin: origin().frame, windowFrame: originWindow)
+            #expect(returning.closed.frame.midX == 960 && returning.closed.frame.minY == 0)
+            #expect(returning.closed.frame.size == layout.closed.frame.size)
+            #expect(contains(returning.windowFrame, layout.closed.frame))
+            #expect(contains(returning.windowFrame, returning.closed.frame))
+            #expect(returning.horizontalPin == layout.horizontalPin)
+            #expect(returning.open.growth == layout.open.growth)
+        }
+    }
+}
+
 // MARK: Outline orientation
 
 @Test func theFlatSideLandsOnItsEdge() {

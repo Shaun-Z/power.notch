@@ -1480,13 +1480,7 @@ struct Appearance: View {
                     "Use Liquid Glass",
                     isOn: Binding(
                         get: { liquidGlassNotch },
-                        set: { newValue in
-                            liquidGlassNotch = newValue
-                            LiquidGlassAppearance.syncResolvedAppearance(
-                                isEnabled: newValue,
-                                mode: liquidGlassAppearanceMode
-                            )
-                        }
+                        set: { LiquidGlassAppearance.setEnabled($0) }
                     )
                 )
                 HStack {

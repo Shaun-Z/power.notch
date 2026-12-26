@@ -217,6 +217,18 @@ struct NotchWindowLayout: Equatable, Sendable {
             .offsetBy(dx: -windowFrame.minX, dy: -windowFrame.minY)
     }
 
+    /// The layout to animate towards when the notch goes back to the origin. The window covers the whole
+    /// way, and the surface keeps the side it is pinned to until it has arrived.
+    func returning(toOrigin origin: CGRect, windowFrame originWindow: CGRect) -> NotchWindowLayout {
+        var layout = self
+        layout.closed.frame = CGRect(
+            x: origin.midX - closed.frame.width / 2, y: origin.minY,
+            width: closed.frame.width, height: closed.frame.height
+        )
+        layout.windowFrame = windowFrame.union(originWindow)
+        return layout
+    }
+
     /// The side of the surface that stays in place while its width changes. `nil` is its center.
     var horizontalPin: NotchEdge? { closed.edge?.isVertical == true ? closed.edge : nil }
 
