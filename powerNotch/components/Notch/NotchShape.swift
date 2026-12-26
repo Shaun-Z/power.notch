@@ -492,8 +492,7 @@ struct NotchCardSurface: AnimatableModifier {
     var glassOverhang = EdgeInsets()
 
     /// The ears of a left or right outline stand out above and below the content, growing as it morphs.
-    /// A hidden notch has none, or they would stay behind.
-    private var sideEar: CGFloat { edge.isVertical && isVisible ? topCornerRadius * (1 - islandMorph) : 0 }
+    private var sideEar: CGFloat { edge.isVertical ? topCornerRadius * (1 - islandMorph) : 0 }
 
     var animatableData: AnimatablePair<
         AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>,

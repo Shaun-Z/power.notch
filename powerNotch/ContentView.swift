@@ -416,6 +416,11 @@ struct ContentView: View {
         closedNowPlaying.row == .lyrics
     }
 
+    /// HUDs and battery notifications still appear while the notch is hidden in full screen.
+    private var isHiddenAfterMoving: Bool {
+        vm.isMoved && vm.notchState == .closed && vm.effectiveClosedNotchHeight == 0 && !isShowingSpecialClosedOverlay
+    }
+
     private var isShowingSpecialClosedOverlay: Bool {
         if coordinator.helloAnimationRunning { return true }
         if coordinator.expandingView.type == .battery
@@ -752,12 +757,10 @@ struct ContentView: View {
                     }
                     .overlay(alignment: outlineEdge.flatSideAlignment) {
                         if !liquidGlassNotch && !isFloatingDynamicIsland {
-                            if !vm.isMoved || isNotchVisible {
-                                Rectangle()
-                                    .fill(.black)
-                                    .frame(width: isOnSideEdge ? 1 : nil, height: isOnSideEdge ? nil : 1)
-                                    .padding(.horizontal, isOnSideEdge ? 0 : topCornerRadius)
-                            }
+                            Rectangle()
+                                .fill(.black)
+                                .frame(width: isOnSideEdge ? 1 : nil, height: isOnSideEdge ? nil : 1)
+                                .padding(.horizontal, isOnSideEdge ? 0 : topCornerRadius)
                         } else if let physicalWidth = vm.physicalNotchSize?.width,
                                   physicalWidth > 0,
                                   isNotchVisible,
@@ -794,7 +797,7 @@ struct ContentView: View {
                             .animation(NotchLyricMotion.openAnimation, value: closedAnimatedWidth)
                             .animation(.smooth, value: musicManager.isPlaying)
                     }
-                    .contentShape(NotchHitArea(sideEar: isOnSideEdge && isNotchVisible ? topCornerRadius : 0))
+                    .contentShape(NotchHitArea(sideEar: isOnSideEdge ? topCornerRadius : 0))
                     .onHover { hovering in
                         handleHover(hovering)
                     }
@@ -989,6 +992,9 @@ struct ContentView: View {
             }
         }
         .background(dragDetector)
+        // A hidden notch that was moved leaves nothing behind: no pixels, so clicks reach the app below.
+        .animation(NotchLyricMotion.closeAnimation) { $0.opacity(isHiddenAfterMoving ? 0 : 1) }
+        .allowsHitTesting(!isHiddenAfterMoving)
         .preferredColorScheme(.dark)
         .environment(\.notchGlassInk, notchInk)
         .environment(\.notchPlaybackEffectsVisible, playbackEffectsVisible)
