@@ -30,20 +30,28 @@ final class DockObserver: NSObject {
     private var connection: Int32 = 0
     private var getDockRect: GetDockRect?
     /// In global coordinates with the origin at the top left of the main display.
-    private var report: (rect: CGRect, orientation: Int32)?
+    private var report: Report?
+    private var trust = DockTrust()
+    private var comparison: Task<Void, Never>?
+
+    private struct Report: Equatable {
+        var rect: CGRect
+        var orientation: Int32
+    }
 
     private override init() {
         super.init()
         // The Dock's rect can change before the preference does, so that has to be watched as well.
         dockDefaults?.addObserver(self, forKeyPath: Self.autohideKey, options: [], context: nil)
         setUpDockQuery()
-        refresh()
+        read()
+        compare(isFinal: true)
     }
 
     nonisolated override func observeValue(
         forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?
     ) {
-        DispatchQueue.main.async { DockObserver.shared.refresh(notifying: true) }
+        DispatchQueue.main.async { DockObserver.shared.dockDidChange() }
     }
 
     private func setUpDockQuery() {
@@ -62,7 +70,7 @@ final class DockObserver: NSObject {
         if let register = dlsym(handle, "SLSRegisterConnectionNotifyProc") {
             // The event carries the new rect too. Reading it again keeps one way in.
             let notify: NotifyProc = { _, _, _, _ in
-                DispatchQueue.main.async { DockObserver.shared.refresh(notifying: true) }
+                DispatchQueue.main.async { DockObserver.shared.dockDidChange() }
             }
             for event in Self.events {
                 _ = unsafeBitCast(register, to: RegisterNotifyProc.self)(connection, notify, event, nil)
@@ -70,24 +78,74 @@ final class DockObserver: NSObject {
         }
     }
 
-    /// Reads the Dock again, for example after the displays changed.
-    func refresh() { refresh(notifying: false) }
+    /// Reads the Dock again after the displays or their visible frames changed.
+    func refresh() {
+        read()
+        compare(isFinal: false)
+    }
 
-    private func refresh(notifying: Bool) {
-        let old = report, wasHiding = hidesAutomatically
+    /// The visible frame follows the Dock's own notice a little later. A Dock that was right until now is
+    /// followed at once and compared afterwards.
+    private func dockDidChange() {
+        guard read() else { return }
+        compareLater()
+        onChange?()
+    }
+
+    @discardableResult
+    private func read() -> Bool {
+        let old = (report, hidesAutomatically)
         hidesAutomatically = dockDefaults?.bool(forKey: Self.autohideKey) ?? false
-        defer {
-            if notifying, old?.rect != report?.rect || old?.orientation != report?.orientation || wasHiding != hidesAutomatically {
-                onChange?()
-            }
+        report = queryDock()
+        return old != (report, hidesAutomatically)
+    }
+
+    private func queryDock() -> Report? {
+        guard let getDockRect else { return nil }
+        // More room than the function fills today, so that a later version which writes more cannot do harm.
+        let room = 256
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: 3 * room, alignment: 16)
+        defer { buffer.deallocate() }
+        buffer.initializeMemory(as: UInt8.self, repeating: 0, count: 3 * room)
+        let rect = (buffer + 0).assumingMemoryBound(to: CGRect.self)
+        let reason = (buffer + room).assumingMemoryBound(to: Int32.self)
+        let orientation = (buffer + 2 * room).assumingMemoryBound(to: Int32.self)
+        guard getDockRect(connection, rect, reason, orientation) == 0 else { return nil }
+        return Report(rect: rect.pointee, orientation: orientation.pointee)
+    }
+
+    /// Compares the report with the public visible frames.
+    private func compare(isFinal: Bool) {
+        // Neither number is used while the Dock hides itself.
+        guard !hidesAutomatically else { return }
+        let agrees = NSScreen.screens.allSatisfy {
+            reportedState(on: $0).agrees(
+                withVisibleFrame: $0.localRect(fromGlobal: $0.visibleFrame), displaySize: $0.frame.size
+            )
         }
-        guard let getDockRect else { return }
-        var rect = CGRect.null, reason: Int32 = 0, orientation: Int32 = 0
-        let status = getDockRect(connection, &rect, &reason, &orientation)
-        report = status == 0 ? (rect, orientation) : nil
+        if trust.compared(agrees: agrees, isFinal: isFinal), comparison == nil { compareLater() }
+        if agrees || isFinal {
+            comparison?.cancel()
+            comparison = nil
+        }
+    }
+
+    private func compareLater() {
+        comparison?.cancel()
+        comparison = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(DockTrust.settlingTime))
+            guard !Task.isCancelled, let self else { return }
+            let wasTrusted = trust.isTrusted
+            compare(isFinal: true)
+            if trust.isTrusted != wasTrusted { onChange?() }
+        }
     }
 
     func state(on screen: NSScreen) -> DockState {
+        trust.isTrusted ? reportedState(on: screen) : .unknown
+    }
+
+    private func reportedState(on screen: NSScreen) -> DockState {
         guard let report,
               let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
         else { return .unknown }

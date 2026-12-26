@@ -134,8 +134,6 @@ struct NotchDisplayArea: Equatable, Sendable {
     static let aboveDockGap: CGFloat = 6
     /// How far past an end of the Dock the pill's center has to be before it changes sides.
     static let dockEndHysteresis: CGFloat = 12
-    /// The Dock's private and public numbers have to agree this well.
-    static let dockAgreement: CGFloat = 2
 
     var size: CGSize
     var insets = NotchEdgeInsets()
@@ -159,15 +157,20 @@ struct NotchDisplayArea: Equatable, Sendable {
 
     /// Finds the Dock from the part of the display that the system leaves to windows, in display-local
     /// coordinates. The top edge always counts as the display's own: the notch may cover the menu bar.
-    /// - Parameter dockHides: the Dock hides by itself. Then every edge is the display's own, whatever the
-    ///   system reports: its numbers may not follow a Dock that the pointer brings out or sends away.
+    /// - Parameters:
+    ///   - dock: used instead of `visibleFrame` unless it is `.unknown`.
+    ///   - dockHides: the Dock hides by itself. Then every edge is the display's own, whatever the system
+    ///     reports: its numbers may not follow a Dock that the pointer brings out or sends away.
     init(size: CGSize, visibleFrame: CGRect, dock state: DockState = .unknown, dockHides: Bool = false) {
         self.init(size: size, flatSideOverlap: Self.dockOverlap)
         if dockHides { return }
-        defer {
-            if case .panel(let panel) = state, panel.edge == dockEdge,
-               abs(panel.thickness - insets[panel.edge]) <= Self.dockAgreement
-            { dock = panel }
+        switch state {
+        case .panel(let panel):
+            dock = panel
+            insets[panel.edge] = panel.thickness
+            return
+        case .absent: return
+        case .unknown: break
         }
         // `contains` is false for values that are not finite, but true for the null rect.
         guard !visibleFrame.isEmpty,

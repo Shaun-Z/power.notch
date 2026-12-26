@@ -8,6 +8,39 @@ enum DockState: Equatable, Sendable {
     case absent
     /// Nothing reliable. The public visible frame may still tell where the Dock's inner edge is.
     case unknown
+
+    /// The private and public numbers have to agree this well.
+    private static let tolerance: CGFloat = 2
+
+    /// Whether the public visible frame, in display-local coordinates, tells the same.
+    func agrees(withVisibleFrame visibleFrame: CGRect, displaySize: CGSize) -> Bool {
+        let area = NotchDisplayArea(size: displaySize, visibleFrame: visibleFrame)
+        switch self {
+        case .panel(let panel):
+            return panel.edge == area.dockEdge && abs(panel.thickness - area.insets[panel.edge]) <= Self.tolerance
+        case .absent: return area.dockEdge == nil
+        case .unknown: return false
+        }
+    }
+}
+
+/// Whether to rely on what the private query says about the Dock.
+struct DockTrust: Equatable, Sendable {
+    /// The public visible frame is this late at most, in seconds, after the Dock's own notice.
+    static let settlingTime = 0.2
+
+    private(set) var isTrusted = false
+
+    /// - Parameter isFinal: both numbers had the time to settle. Until then a difference says nothing.
+    /// - Returns: whether to compare again once they had.
+    mutating func compared(agrees: Bool, isFinal: Bool) -> Bool {
+        if agrees {
+            isTrusted = true
+        } else if isFinal {
+            isTrusted = false
+        }
+        return !agrees && !isFinal && isTrusted
+    }
 }
 
 /// The Dock's visible panel, in display-local coordinates with the origin at the top left.

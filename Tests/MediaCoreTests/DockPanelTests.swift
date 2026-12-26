@@ -138,21 +138,47 @@ private let origin = NotchClosedPlacement(
     frame: Geometry.originFrame(displaySize: large, surfaceSize: pill.notchSize), silhouette: .notch(.top)
 )
 
-@Test func theDockIsOnlyTrustedWhenBothSourcesAgree() {
-    let visible = CGRect(x: 0, y: 30, width: 1408, height: 970 - 30 - 78)
-    func dock(_ state: DockState) -> DockPanel? { NotchDisplayArea(size: display, visibleFrame: visible, dock: state).dock }
-    #expect(dock(state(41, 892, 1325, 78, 2)) != nil)
-    #expect(dock(state(41, 890, 1325, 80, 2)) != nil)
-    #expect(dock(state(41, 889, 1325, 81, 2)) == nil)
-    #expect(dock(state(0, 58, 78, 884, 3)) == nil)
-    #expect(dock(.absent) == nil)
-    #expect(dock(.unknown) == nil)
-    // A Dock that hides is gone as soon as the system gives its space back.
-    let hidden = NotchDisplayArea(
-        size: display, visibleFrame: CGRect(x: 0, y: 30, width: 1408, height: 940), dock: state(41, 892, 1325, 78, 2)
-    )
-    #expect(hidden.dock == nil)
-    #expect(hidden.dockEdge == nil)
+@Test func theDockIsComparedWithTheVisibleFrame() {
+    let shown = CGRect(x: 0, y: 30, width: 1408, height: 970 - 30 - 78)
+    let hidden = CGRect(x: 0, y: 30, width: 1408, height: 940)
+    func agrees(_ state: DockState, _ visible: CGRect) -> Bool { state.agrees(withVisibleFrame: visible, displaySize: display) }
+    #expect(agrees(state(41, 892, 1325, 78, 2), shown))
+    #expect(agrees(state(41, 890, 1325, 80, 2), shown))
+    #expect(!agrees(state(41, 889, 1325, 81, 2), shown))
+    #expect(!agrees(state(0, 58, 78, 884, 3), shown))
+    #expect(!agrees(.absent, shown))
+    #expect(!agrees(.unknown, shown))
+    #expect(agrees(.absent, hidden))
+    #expect(!agrees(.unknown, hidden))
+    #expect(!agrees(state(41, 892, 1325, 78, 2), hidden))
+}
+
+@Test func aKnownDockIsFollowedBeforeTheVisibleFrameCatchesUp() {
+    let old = CGRect(x: 0, y: 30, width: 1408, height: 970 - 30 - 78)
+    let moved = NotchDisplayArea(size: display, visibleFrame: old, dock: state(0, 58, 78, 884, 3))
+    #expect(moved.dockEdge == .left && moved.dock != nil)
+    #expect(moved.insets == .init(left: 78))
+    let gone = NotchDisplayArea(size: display, visibleFrame: old, dock: .absent)
+    #expect(gone.dockEdge == nil && gone.dock == nil)
+    let unknown = NotchDisplayArea(size: display, visibleFrame: old)
+    #expect(unknown.dockEdge == .bottom && unknown.dock == nil)
+}
+
+@Test func aDifferenceOnlyCountsOnceTheNumbersHaveSettled() {
+    var trust = DockTrust()
+    func compare(_ agrees: Bool, isFinal: Bool) -> [Bool] {
+        let again = trust.compared(agrees: agrees, isFinal: isFinal)
+        return [trust.isTrusted, again]
+    }
+    // At launch, and from then on until the first match.
+    #expect(compare(false, isFinal: true) == [false, false])
+    #expect(compare(false, isFinal: false) == [false, false])
+    #expect(compare(true, isFinal: false) == [true, false])
+    // The visible frame is late: look again.
+    #expect(compare(false, isFinal: false) == [true, true])
+    #expect(compare(true, isFinal: true) == [true, false])
+    #expect(compare(false, isFinal: false) == [true, true])
+    #expect(compare(false, isFinal: true) == [false, false])
 }
 
 @Test func aDockThatHidesByItselfNeverLiftsThePill() throws {
