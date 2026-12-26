@@ -71,6 +71,8 @@ class BoringViewModel: NSObject, ObservableObject {
     var onWindowLayoutChange: (() -> Void)?
     private var surfaceMetrics: NotchLayoutMetrics?
     private var glideTask: Task<Void, Never>?
+    /// The display and its Dock. Kept while the card is open, which stays where it is until it closes.
+    private var displayArea: NotchDisplayArea?
 
     var isMoved: Bool { windowLayout != nil }
 
@@ -252,7 +254,8 @@ class BoringViewModel: NSObject, ObservableObject {
         let mode = DisplayNotchSettings.mode(forUUID: screenUUID)
         guard mode != displayMode else { return }
         displayMode = mode
-        refreshPlacement()
+        // Notch mode takes a floating pill to an edge, which can be far away.
+        if notchState == .closed { displayAreaDidChange() } else { refreshPlacement() }
     }
 
     // MARK: - Placement
@@ -285,6 +288,37 @@ class BoringViewModel: NSObject, ObservableObject {
         }
     }
 
+    /// Follows the Dock after it moved, changed its size or was hidden.
+    func displayAreaDidChange() {
+        guard notchState == .closed else { return }
+        updateDisplayArea()
+        // A glide on its way looks up the place once more when it ends.
+        guard glideTask == nil else { return }
+        guard drag == nil, !coordinator.isScreenLocked, windowLayout != nil,
+              !isSamePlace(windowLayout?.closed.frame, currentWindowLayout()?.closed.frame)
+        else {
+            refreshPlacement()
+            return
+        }
+        glideToStoredPlace()
+    }
+
+    private func updateDisplayArea() {
+        // `NSScreen.screen(withUUID:)` may still have the screen from before the change.
+        guard let uuid = screenUUID, let screen = NSScreen.screens.first(where: { $0.displayUUID == uuid }) else {
+            displayArea = nil
+            return
+        }
+        displayArea = NotchDisplayArea(
+            size: screen.frame.size, visibleFrame: screen.localRect(fromGlobal: screen.visibleFrame)
+        )
+    }
+
+    private func currentDisplayArea(on screen: NSScreen) -> NotchDisplayArea {
+        if displayArea?.size != screen.frame.size { updateDisplayArea() }
+        return displayArea ?? NotchDisplayArea(size: screen.frame.size)
+    }
+
     private func apply(_ layout: NotchWindowLayout?, animated: Bool = true) {
         guard layout != windowLayout else { return }
         withTransaction(\.disablesAnimations, !animated) {
@@ -305,6 +339,7 @@ class BoringViewModel: NSObject, ObservableObject {
         let wasOpen = notchState == .open
         if wasOpen { close() }
         guard notchState == .closed else { return }
+        cancelGlide()
         glideToStoredPlace(delay: wasOpen ? NotchLyricMotion.closeFlightDuration : 0) {
             Defaults[.displayNotchPlacement][uuid] = nil
         }
@@ -379,7 +414,7 @@ class BoringViewModel: NSObject, ObservableObject {
             mode: displayMode,
             closedMetrics: layoutMetrics.closed,
             cardMetrics: layoutMetrics.card,
-            area: NotchDisplayArea(size: screen.frame.size),
+            area: currentDisplayArea(on: screen),
             physicalNotch: screen.localPhysicalNotchRect,
             windowMargin: movedWindowMargin
         )
@@ -443,7 +478,7 @@ class BoringViewModel: NSObject, ObservableObject {
               let origin = originPlacement
         else { return false }
         let metrics = layoutMetrics
-        let area = NotchDisplayArea(size: screen.frame.size)
+        let area = currentDisplayArea(on: screen)
         let previous = drag?.update.anchor ?? startAnchor
         let update = NotchPlacementGeometry.dragUpdate(
             center: center, previous: previous, mode: displayMode,
@@ -477,7 +512,7 @@ class BoringViewModel: NSObject, ObservableObject {
             return nil
         }
         return NotchPlacementGeometry.settledPlacement(
-            update, mode: displayMode, metrics: layoutMetrics.closed, area: NotchDisplayArea(size: screen.frame.size)
+            update, mode: displayMode, metrics: layoutMetrics.closed, area: currentDisplayArea(on: screen)
         )
     }
 
@@ -487,7 +522,7 @@ class BoringViewModel: NSObject, ObservableObject {
               let screen = NSScreen.screen(withUUID: uuid)
         else { return }
         let record = NotchPlacementGeometry.releaseRecord(
-            update, mode: displayMode, metrics: layoutMetrics.closed, area: NotchDisplayArea(size: screen.frame.size),
+            update, mode: displayMode, metrics: layoutMetrics.closed, area: currentDisplayArea(on: screen),
             physicalNotch: screen.localPhysicalNotchRect
         )
         if Defaults[.displayNotchPlacement][uuid] != record { Defaults[.displayNotchPlacement][uuid] = record }
@@ -585,11 +620,13 @@ class BoringViewModel: NSObject, ObservableObject {
         if SharingStateManager.shared.preventNotchClose && !coordinator.isScreenLocked {
             return
         }
+        let wasOpen = notchState == .open
 
         self.notchSize = currentClosedNotchSize()
         self.closedNotchSize = self.notchSize
         self.physicalNotchSize = currentPhysicalNotchSize()
         self.notchState = .closed
+        if wasOpen { followDockAfterClosing() }
         self.isBatteryPopoverActive = false
         self.coordinator.sneakPeek.show = false
         self.edgeAutoOpenActive = false
@@ -605,6 +642,17 @@ class BoringViewModel: NSObject, ObservableObject {
             } else {
                 coordinator.currentView = .home
             }
+        }
+    }
+
+    /// The Dock may have changed while the card was open.
+    private func followDockAfterClosing() {
+        guard isMoved, glideTask == nil, !coordinator.isScreenLocked else { return }
+        updateDisplayArea()
+        if isSamePlace(windowLayout?.closed.frame, currentWindowLayout()?.closed.frame) {
+            refreshPlacement()
+        } else {
+            glideToStoredPlace(delay: NotchLyricMotion.closeFlightDuration)
         }
     }
 

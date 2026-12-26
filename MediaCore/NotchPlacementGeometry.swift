@@ -90,8 +90,69 @@ struct NotchEdgeInsets: Equatable, Sendable {
 
 /// A display and the lines the notch may rest on.
 struct NotchDisplayArea: Equatable, Sendable {
+    /// Thinner reserved strips are not a Dock: a hidden one can leave a narrow line behind.
+    static let minimumDockThickness: CGFloat = 16
+    /// How far a flat side goes over the Dock's edge, so that no gap shows between the two.
+    static let dockOverlap: CGFloat = 3
+
     var size: CGSize
     var insets = NotchEdgeInsets()
+    /// How far the flat side of a notch goes past an inset edge.
+    var flatSideOverlap: CGFloat = 0
+
+    init(size: CGSize, insets: NotchEdgeInsets = .init(), flatSideOverlap: CGFloat = 0) {
+        self.size = size
+        self.insets = insets
+        self.flatSideOverlap = flatSideOverlap
+    }
+
+    /// Finds the Dock from the part of the display that the system leaves to windows, in display-local
+    /// coordinates. The top edge always counts as the display's own: the notch may cover the menu bar.
+    init(size: CGSize, visibleFrame: CGRect) {
+        self.init(size: size, flatSideOverlap: Self.dockOverlap)
+        guard [visibleFrame.minX, visibleFrame.maxX, visibleFrame.maxY].allSatisfy(\.isFinite) else { return }
+        // The Dock is on one edge at most.
+        let strips = [
+            (NotchEdge.bottom, size.height - visibleFrame.maxY, size.height),
+            (.left, visibleFrame.minX, size.width),
+            (.right, size.width - visibleFrame.maxX, size.width),
+        ]
+        guard let (edge, thickness, length) = strips.max(by: { $0.1 < $1.1 }),
+              thickness >= Self.minimumDockThickness, thickness < length / 2
+        else { return }
+        switch edge {
+        case .bottom: insets.bottom = thickness
+        case .left: insets.left = thickness
+        case .right: insets.right = thickness
+        case .top: break
+        }
+    }
+
+    /// How far an outline reaches past the line it rests on.
+    func overlap(for silhouette: NotchSilhouette) -> CGFloat {
+        switch silhouette.edge {
+        case .bottom where insets.bottom > 0, .left where insets.left > 0, .right where insets.right > 0:
+            return flatSideOverlap
+        default:
+            return 0
+        }
+    }
+
+    /// The rect an outline has to stay in: `bounds`, and a little of the Dock below a flat side.
+    func bounds(for silhouette: NotchSilhouette) -> CGRect {
+        let overlap = overlap(for: silhouette)
+        var rect = bounds
+        guard overlap > 0 else { return rect }
+        switch silhouette.edge {
+        case .bottom: rect.size.height += overlap
+        case .left:
+            rect.origin.x -= overlap
+            rect.size.width += overlap
+        case .right: rect.size.width += overlap
+        case .top, nil: break
+        }
+        return rect
+    }
 
     /// The rect the visible outline has to stay in. Unusable insets are ignored.
     var bounds: CGRect {
@@ -238,6 +299,8 @@ struct NotchWindowLayout: Equatable, Sendable {
     var open: NotchExpansion
     /// Shared by the closed and open states.
     var windowFrame: CGRect
+    /// How far the flat side covers the Dock. Clicks there still belong to the Dock.
+    var dockOverlap: CGFloat = 0
 
     /// The file drop region in the window's own coordinates.
     var localDropRegion: CGRect {
@@ -387,13 +450,15 @@ enum NotchPlacementGeometry {
         }
         let silhouette = NotchSilhouette.resolve(isAtOrigin: false, attachedEdge: edge, mode: mode)
         let placement = NotchClosedPlacement(
-            frame: frame(center: center, size: metrics.outerSize(for: silhouette), edge: edge, in: bounds),
+            frame: frame(
+                center: center, size: metrics.outerSize(for: silhouette), edge: edge, in: area.bounds(for: silhouette)
+            ),
             silhouette: silhouette,
             edge: edge,
             sideEar: metrics.verticalEar(for: silhouette)
         )
         guard let physicalNotch, overlaps(placement.frame, physicalNotch) else { return placement }
-        return avoiding(physicalNotch, placement: placement, edge: edge, metrics: metrics, bounds: bounds)
+        return avoiding(physicalNotch, placement: placement, edge: edge, metrics: metrics, bounds: area.bounds(for: silhouette))
     }
 
     private static func avoiding(
@@ -472,7 +537,10 @@ enum NotchPlacementGeometry {
         let silhouette = NotchSilhouette.resolve(isAtOrigin: false, attachedEdge: edge, mode: mode)
         return NotchDragUpdate(
             placement: NotchClosedPlacement(
-                frame: frame(center: center, size: metrics.outerSize(for: silhouette), edge: edge, in: bounds),
+                frame: frame(
+                    center: center, size: metrics.outerSize(for: silhouette), edge: edge,
+                    in: area.bounds(for: silhouette)
+                ),
                 silhouette: silhouette,
                 edge: edge,
                 sideEar: metrics.verticalEar(for: silhouette)
@@ -495,7 +563,7 @@ enum NotchPlacementGeometry {
         return NotchClosedPlacement(
             frame: self.frame(
                 center: CGPoint(x: frame.midX, y: frame.midY),
-                size: metrics.outerSize(for: silhouette), edge: edge, in: area.bounds
+                size: metrics.outerSize(for: silhouette), edge: edge, in: area.bounds(for: silhouette)
             ),
             silhouette: silhouette,
             edge: edge,
@@ -535,7 +603,7 @@ enum NotchPlacementGeometry {
         area: NotchDisplayArea,
         physicalNotch: CGRect?
     ) -> NotchExpansion {
-        let bounds = area.bounds
+        let bounds = area.bounds(for: closed.silhouette)
         let placed = expansion(
             silhouette: closed.silhouette,
             pill: closed.frame.insetBy(dx: 0, dy: closedMetrics.verticalEar(for: closed.silhouette)),
@@ -652,7 +720,8 @@ enum NotchPlacementGeometry {
         return NotchWindowLayout(
             closed: closed,
             open: open,
-            windowFrame: windowFrame(pill: closed.frame, expansion: open, margin: windowMargin, displaySize: area.size)
+            windowFrame: windowFrame(pill: closed.frame, expansion: open, margin: windowMargin, displaySize: area.size),
+            dockOverlap: area.overlap(for: closed.silhouette)
         )
     }
 
@@ -709,7 +778,8 @@ enum NotchPlacementGeometry {
                 from: placement, closedMetrics: closedMetrics, cardMetrics: cardMetrics,
                 area: area, physicalNotch: physicalNotch
             ),
-            windowFrame: dragWindowFrame(pill: placement.frame, windowSize: windowSize)
+            windowFrame: dragWindowFrame(pill: placement.frame, windowSize: windowSize),
+            dockOverlap: area.overlap(for: placement.silhouette)
         )
     }
 

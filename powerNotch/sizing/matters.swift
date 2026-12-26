@@ -57,6 +57,10 @@ extension NSScreen {
         CGRect(x: frame.minX + rect.minX, y: frame.maxY - rect.maxY, width: rect.width, height: rect.height)
     }
 
+    func localRect(fromGlobal rect: CGRect) -> CGRect {
+        CGRect(x: rect.minX - frame.minX, y: frame.maxY - rect.maxY, width: rect.width, height: rect.height)
+    }
+
     func localPoint(fromGlobal point: CGPoint) -> CGPoint {
         CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y)
     }

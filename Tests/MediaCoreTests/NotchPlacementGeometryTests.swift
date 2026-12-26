@@ -117,6 +117,72 @@ private func legacy(_ override: Bool?, _ all: Bool?, tuned: Bool, physical: Bool
     }
 }
 
+// MARK: Dock
+
+private func dockArea(_ size: CGSize = external, bottom: CGFloat = 0, left: CGFloat = 0, right: CGFloat = 0) -> NotchDisplayArea {
+    NotchDisplayArea(size: size, visibleFrame: CGRect(
+        x: left, y: 30, width: size.width - left - right, height: size.height - 30 - bottom
+    ))
+}
+
+@Test func theDockLineComesFromTheVisibleFrame() {
+    #expect(dockArea(bottom: 80).insets == .init(bottom: 80))
+    #expect(dockArea(left: 70).insets == .init(left: 70))
+    #expect(dockArea(right: 70).insets == .init(right: 70))
+    // The menu bar does not count, and neither does what a hidden Dock leaves behind.
+    #expect(dockArea().insets == .init())
+    #expect(dockArea(bottom: 15.9).insets == .init())
+    #expect(dockArea(bottom: 16).insets == .init(bottom: 16))
+    #expect(dockArea(bottom: 4, left: 70).insets == .init(left: 70))
+    // Unusable values fall back to the display's own edges.
+    for frame in [CGRect.zero, .null, .infinite, CGRect(x: CGFloat.nan, y: 0, width: 10, height: 10)] {
+        #expect(NotchDisplayArea(size: external, visibleFrame: frame).insets == .init())
+    }
+}
+
+@Test func onlyAFlatSideReachesOverTheDock() throws {
+    for (edge, area) in [
+        (NotchEdge.bottom, dockArea(bottom: 80)), (.left, dockArea(left: 80)), (.right, dockArea(right: 80)),
+    ] {
+        let line = area.bounds
+        func beyondLine(_ frame: CGRect) -> CGFloat {
+            switch edge {
+            case .left: return line.minX - frame.minX
+            case .right: return frame.maxX - line.maxX
+            default: return frame.maxY - line.maxY
+            }
+        }
+        for (mode, overlap) in [(NotchDisplayMode.auto, CGFloat(3)), (.notch, 3), (.island, 0)] {
+            let layout = try #require(Geometry.windowLayout(
+                record: .init(x: 0.5, y: 0.5, attachedEdge: edge), mode: mode,
+                closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area,
+                physicalNotch: nil, windowMargin: CGSize(width: 18, height: 26)
+            ))
+            #expect(beyondLine(layout.closed.frame) == overlap)
+            #expect(layout.dockOverlap == overlap)
+            // The card rests on the same line; an island's card may also open away from it.
+            #expect(beyondLine(layout.open.cardFrame) == overlap || mode == .island)
+            #expect(beyondLine(layout.open.cardFrame) <= overlap)
+            #expect(beyondLine(layout.open.accessoryFrame) <= 0)
+        }
+        // Dragging snaps by the distance to the line, not to the display's edge behind the Dock.
+        let past = CGPoint(
+            x: edge == .left ? 0 : edge == .right ? external.width : 500, y: edge == .bottom ? external.height : 500
+        )
+        let update = Geometry.dragUpdate(
+            center: past, previous: .free, mode: .auto, metrics: pillMetrics, area: area, origin: origin()
+        )
+        #expect(update.anchor == .edge(edge))
+        #expect(beyondLine(update.placement.frame) == 3)
+    }
+    // The other edges and the origin are the display's own.
+    let top = Geometry.closedPlacement(
+        record: .init(x: 0.2, y: 0, attachedEdge: .top), mode: .auto, metrics: pillMetrics,
+        area: dockArea(bottom: 80), physicalNotch: nil
+    )
+    #expect(top?.frame.minY == 0)
+}
+
 // MARK: Origin
 
 @Test func originMatchesTheFixedTopCenterLayout() {

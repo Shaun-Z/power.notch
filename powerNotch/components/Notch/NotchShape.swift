@@ -31,6 +31,13 @@ extension NotchEdge {
         }
     }
 
+    func flatSideInsets(_ length: CGFloat) -> EdgeInsets {
+        EdgeInsets(
+            top: self == .top ? length : 0, leading: self == .left ? length : 0,
+            bottom: self == .bottom ? length : 0, trailing: self == .right ? length : 0
+        )
+    }
+
     /// The surface's size measured away from the flat side.
     func depth(of size: CGSize) -> CGFloat { isVertical ? size.width : size.height }
 
@@ -479,6 +486,8 @@ struct NotchCardSurface: AnimatableModifier {
     let themeColor: NSColor
     var showsMoveOutline = false
     var edge: NotchEdge = .top
+    /// How far the flat side covers the Dock, which keeps the clicks there.
+    var dockOverlap: CGFloat = 0
 
     /// The ears of a left or right outline stand out above and below the content, growing as it morphs.
     private var sideEar: CGFloat { edge.isVertical ? topCornerRadius * (1 - islandMorph) : 0 }
@@ -531,7 +540,12 @@ struct NotchCardSurface: AnimatableModifier {
                 if useLiquidGlass && isVisible {
                     // The window server only routes clicks to painted pixels, and the glass does not
                     // count: without this fill, clicks between the content land in the app below.
-                    contour.fill(.black.opacity(0.01))
+                    if dockOverlap > 0 {
+                        contour.fill(.black.opacity(0.01))
+                            .mask { Rectangle().padding(edge.flatSideInsets(dockOverlap)) }
+                    } else {
+                        contour.fill(.black.opacity(0.01))
+                    }
                 }
                 NotchGlassBackground(
                     isOpen: isOpen,

@@ -438,7 +438,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func screenConfigurationDidChange() {
-        NotchMoveController.shared.end(animated: false)
         let currentScreens = NSScreen.screens
 
         let screensChanged =
@@ -449,7 +448,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         previousScreens = currentScreens
 
-        if screensChanged {
+        if !screensChanged {
+            // The Dock changes the space it reserves with the same notification.
+            viewModels.values.forEach { $0.displayAreaDidChange() }
+        } else {
+            NotchMoveController.shared.end(animated: false)
             DispatchQueue.main.async { [weak self] in
                 self?.cleanupWindows()
                 self?.adjustWindowPosition()
