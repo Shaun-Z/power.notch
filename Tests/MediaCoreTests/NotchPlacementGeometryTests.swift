@@ -324,7 +324,9 @@ private func legacy(_ override: Bool?, _ all: Bool?, tuned: Bool, physical: Bool
 
 @Test func releasingStoresTheUsersPosition() {
     func record(_ update: NotchDragUpdate, _ mode: NotchDisplayMode, notch: CGRect? = nil) -> NotchPlacementRecord? {
-        Geometry.releaseRecord(update, mode: mode, area: area(), physicalNotch: notch)
+        Geometry.releaseRecord(
+            update, mode: mode, metrics: pillMetrics, area: area(), physicalNotch: notch
+        )
     }
     #expect(record(drag(960, 15), .auto) == nil)
     let floating = NotchPlacementRecord(x: Double(300) / 1920, y: Double(500) / 1080, attachedEdge: nil)
@@ -334,6 +336,25 @@ private func legacy(_ override: Bool?, _ all: Bool?, tuned: Bool, physical: Bool
     let notch = CGRect(x: 867.5, y: 0, width: 185, height: 32)
     #expect(record(drag(800, 15), .auto, notch: notch) == nil)
     #expect(record(drag(500, 15), .auto, notch: notch) != nil)
+}
+
+@Test func settlingOnTheHardwareNotchReturnsToTheOrigin() {
+    func record(center: CGPoint, _ mode: NotchDisplayMode) -> NotchPlacementRecord? {
+        let update = Geometry.dragUpdate(
+            center: center, previous: .free, mode: mode, metrics: pillMetrics,
+            area: area(builtIn), origin: origin(builtIn, mode: mode)
+        )
+        #expect(update.anchor == .free)
+        return Geometry.releaseRecord(
+            update, mode: mode, metrics: pillMetrics, area: area(builtIn), physicalNotch: builtInNotch
+        )
+    }
+    // Released below the hardware notch, the pill would settle on top of it.
+    #expect(record(center: CGPoint(x: 756, y: 120), .notch) == nil)
+    #expect(record(center: CGPoint(x: 450, y: 120), .notch)?.attachedEdge == .top)
+    // An island stays where it is released.
+    #expect(record(center: CGPoint(x: 756, y: 120), .auto)?.attachedEdge == nil)
+    #expect(record(center: CGPoint(x: 756, y: 120), .auto) != nil)
 }
 
 // MARK: Opening
@@ -399,6 +420,34 @@ private func legacy(_ override: Bool?, _ all: Bool?, tuned: Bool, physical: Bool
     #expect(open(top: 1080 - 245).accessoryFrame.maxY == open(top: 1080 - 245).cardFrame.minY)
 }
 
+@Test func aSideCardStaysOnItsEdgeBelowTheHardwareNotch() {
+    let display = CGSize(width: 1280, height: 800)
+    let notch = CGRect(x: 547.5, y: 0, width: 185, height: 32)
+    for (edge, pillX) in [(NotchEdge.left, CGFloat(0)), (.right, 1020)] {
+        for pillY in [CGFloat(0), 40] {
+            let pill = CGRect(x: pillX, y: pillY, width: 260, height: 42)
+            let open = Geometry.expansion(
+                from: .init(frame: pill, silhouette: .notch(edge), edge: edge),
+                closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area(display), physicalNotch: notch
+            )
+            #expect(open.silhouette == .notch(edge))
+            #expect(open.growth == .down)
+            // The body and both 22pt ears are on screen, flush with the edge and clear of the notch.
+            #expect(open.cardFrame.size == CGSize(width: 640, height: 270))
+            #expect(edge == .left ? open.cardFrame.minX == 0 : open.cardFrame.maxX == 1280)
+            #expect(open.cardFrame.minY >= 32)
+            #expect(open.accessoryFrame.minY == open.cardFrame.maxY - 22)
+        }
+    }
+    // A card from the top edge has left it, so it becomes a rounded card.
+    let top = Geometry.expansion(
+        from: .init(frame: CGRect(x: 275, y: 0, width: 272, height: 30), silhouette: .notch(.top), edge: .top),
+        closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area(display), physicalNotch: notch
+    )
+    #expect(top.silhouette == .island)
+    #expect(top.cardFrame.minY == 32)
+}
+
 @Test func tinyDisplaysOpenDownwards() {
     let open = Geometry.expansion(
         from: .init(frame: CGRect(x: 200, y: 150, width: 260, height: 30), silhouette: .island),
@@ -452,7 +501,9 @@ private func legacy(_ override: Bool?, _ all: Bool?, tuned: Bool, physical: Bool
         #expect(onScreen.width >= 360)
         #expect(onScreen.height >= 138)
 
-        guard let record = Geometry.releaseRecord(update, mode: mode, area: area, physicalNotch: notch) else { continue }
+        guard let record = Geometry.releaseRecord(
+            update, mode: mode, metrics: pillMetrics, area: area, physicalNotch: notch
+        ) else { continue }
         let closed = try #require(Geometry.closedPlacement(
             record: record, mode: mode, metrics: pillMetrics, area: area, physicalNotch: notch
         ))

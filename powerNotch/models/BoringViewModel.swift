@@ -449,7 +449,7 @@ class BoringViewModel: NSObject, ObservableObject {
               let screen = NSScreen.screen(withUUID: uuid)
         else { return }
         let record = NotchPlacementGeometry.releaseRecord(
-            update, mode: .island, area: NotchDisplayArea(size: screen.frame.size),
+            update, mode: .island, metrics: layoutMetrics.closed, area: NotchDisplayArea(size: screen.frame.size),
             physicalNotch: screen.localPhysicalNotchRect
         )
         if Defaults[.displayNotchPlacement][uuid] != record { Defaults[.displayNotchPlacement][uuid] = record }

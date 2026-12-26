@@ -475,15 +475,25 @@ enum NotchPlacementGeometry {
     static func releaseRecord(
         _ update: NotchDragUpdate,
         mode: NotchDisplayMode,
+        metrics: NotchSurfaceMetrics,
         area: NotchDisplayArea,
         physicalNotch: CGRect?
     ) -> NotchPlacementRecord? {
-        let frame = update.placement.frame
+        var frame = update.placement.frame
         if update.anchor == .origin { return nil }
         if let physicalNotch, overlaps(frame, physicalNotch) { return nil }
         var edge: NotchEdge?
         if case .edge(let current) = update.anchor { edge = current }
-        if edge == nil, mode == .notch { edge = nearestEdge(to: frame, in: area.bounds) }
+        if edge == nil, mode == .notch {
+            edge = nearestEdge(to: frame, in: area.bounds)
+            // It is about to settle on that edge, which can bring it to the hardware notch.
+            let silhouette = NotchSilhouette.resolve(isAtOrigin: false, attachedEdge: edge, mode: mode)
+            frame = self.frame(
+                center: CGPoint(x: frame.midX, y: frame.midY),
+                size: metrics.outerSize(for: silhouette), edge: edge, in: area.bounds
+            )
+            if let physicalNotch, overlaps(frame, physicalNotch) { return nil }
+        }
         return NotchPlacementRecord(frame: frame, attachedEdge: edge, displaySize: area.size)
     }
 
@@ -507,9 +517,18 @@ enum NotchPlacementGeometry {
         guard let physicalNotch, overlaps(placed.cardFrame.union(placed.accessoryFrame), physicalNotch) else {
             return placed
         }
+        let below = CGRect(x: bounds.minX, y: physicalNotch.maxY, width: bounds.width, height: bounds.maxY - physicalNotch.maxY)
+        if closed.silhouette.edge?.isVertical == true {
+            // On the left and right edges the card moves down along its edge and stays attached.
+            return expansion(
+                silhouette: closed.silhouette,
+                pill: closed.frame.insetBy(dx: 0, dy: closedMetrics.verticalEar(for: closed.silhouette)),
+                cardMetrics: cardMetrics,
+                bounds: below
+            )
+        }
         // The card drops below the hardware notch and, having left the edge, becomes a rounded card.
         let size = cardMetrics.islandSize
-        let below = CGRect(x: bounds.minX, y: physicalNotch.maxY, width: bounds.width, height: bounds.maxY - physicalNotch.maxY)
         let total = CGRect(
             x: closed.frame.midX - size.width / 2, y: below.minY,
             width: size.width, height: size.height + accessoryHeight
