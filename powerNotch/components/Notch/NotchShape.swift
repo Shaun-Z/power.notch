@@ -9,22 +9,59 @@
 import SwiftUI
 import Defaults
 
+extension NotchEdge {
+    /// The middle of the surface's flat side, and the middle of the side across from it.
+    var flatSide: UnitPoint {
+        switch self {
+        case .top: return .top
+        case .bottom: return .bottom
+        case .left: return .leading
+        case .right: return .trailing
+        }
+    }
+
+    var freeSide: UnitPoint { UnitPoint(x: 1 - flatSide.x, y: 1 - flatSide.y) }
+
+    var flatSideAlignment: Alignment {
+        switch self {
+        case .top: return .top
+        case .bottom: return .bottom
+        case .left: return .leading
+        case .right: return .trailing
+        }
+    }
+
+    /// The surface's size measured away from the flat side.
+    func depth(of size: CGSize) -> CGFloat { isVertical ? size.width : size.height }
+
+    /// Draws an outline that has its flat side up, so that the flat side ends up on this edge of `rect`.
+    func orient(in rect: CGRect, _ outline: (CGRect) -> Path) -> Path {
+        guard self != .top else { return outline(rect) }
+        let canonical = CGRect(origin: .zero, size: NotchPlacementGeometry.canonicalSize(for: rect.size, edge: self))
+        return outline(canonical).applying(NotchPlacementGeometry.edgeTransform(for: self, in: rect))
+    }
+}
+
 struct NotchShape: Shape {
     private var topCornerRadius: CGFloat
     private var bottomCornerRadius: CGFloat
     private var liquidCurve: Bool
     private var islandMorph: CGFloat
+    /// Where the flat side lies. The "top" and "bottom" radii belong to the flat side and the one across.
+    private var edge: NotchEdge
 
     init(
         topCornerRadius: CGFloat? = nil,
         bottomCornerRadius: CGFloat? = nil,
         liquidCurve: Bool = false,
-        islandMorph: CGFloat = 0
+        islandMorph: CGFloat = 0,
+        edge: NotchEdge = .top
     ) {
         self.topCornerRadius = topCornerRadius ?? 6
         self.bottomCornerRadius = bottomCornerRadius ?? 14
         self.liquidCurve = liquidCurve
         self.islandMorph = islandMorph
+        self.edge = edge
     }
 
     var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
@@ -42,14 +79,16 @@ struct NotchShape: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
-        var path = Self.contourPath(
-            in: rect,
-            topCornerRadius: topCornerRadius,
-            bottomCornerRadius: bottomCornerRadius,
-            liquidCurve: liquidCurve,
-            islandMorph: islandMorph,
-            closeTopEdge: true
-        )
+        var path = edge.orient(in: rect) {
+            Self.contourPath(
+                in: $0,
+                topCornerRadius: topCornerRadius,
+                bottomCornerRadius: bottomCornerRadius,
+                liquidCurve: liquidCurve,
+                islandMorph: islandMorph,
+                closeTopEdge: true
+            )
+        }
         path.closeSubpath()
         return path
     }
@@ -222,6 +261,7 @@ struct NotchRimShape: Shape {
     /// the physical hardware notch never occludes the specular edge); negative values inset inward.
     private var edgeOffset: CGFloat
     private var includeTopEdge: Bool
+    private var edge: NotchEdge
 
     init(
         topCornerRadius: CGFloat,
@@ -230,7 +270,8 @@ struct NotchRimShape: Shape {
         islandMorph: CGFloat = 0,
         canvasBleed: CGFloat = 0,
         edgeOffset: CGFloat = 0,
-        includeTopEdge: Bool = false
+        includeTopEdge: Bool = false,
+        edge: NotchEdge = .top
     ) {
         self.topCornerRadius = topCornerRadius
         self.bottomCornerRadius = bottomCornerRadius
@@ -239,6 +280,7 @@ struct NotchRimShape: Shape {
         self.canvasBleed = canvasBleed
         self.edgeOffset = edgeOffset
         self.includeTopEdge = includeTopEdge
+        self.edge = edge
     }
 
     var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
@@ -252,6 +294,10 @@ struct NotchRimShape: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
+        edge.orient(in: rect, outline)
+    }
+
+    private func outline(in rect: CGRect) -> Path {
         let m = min(1, max(0, islandMorph))
         // On an unpadded interior canvas (canvasBleed == 0), gently bias Dynamic Island strokes
         // inward by 0.20pt so the clipped hairline sits flush on the exact 0.00pt outer glass edge
@@ -360,6 +406,8 @@ private struct NotchSurfaceLayout: Layout {
     let closedWidthOverride: CGFloat?
     /// The point of the surface that stays in place while it changes size.
     let contentAnchor: UnitPoint
+    /// Room above and below the content for the ears on the left and right edges.
+    var sideEar: CGFloat = 0
 
     struct Cache {
         var closedSize: CGSize
@@ -384,11 +432,12 @@ private struct NotchSurfaceLayout: Layout {
         let p = min(1, max(0, progress))
         return CGSize(
             width: max(0, closedWidth + (openSize.width - closedWidth) * p),
-            height: max(0, cache.closedSize.height + (openSize.height - cache.closedSize.height) * p)
+            height: max(0, cache.closedSize.height + (openSize.height - cache.closedSize.height) * p) + 2 * sideEar
         )
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let bounds = bounds.insetBy(dx: 0, dy: sideEar)
         for content in subviews {
             content.place(
                 at: CGPoint(
@@ -422,6 +471,10 @@ struct NotchCardSurface: AnimatableModifier {
     let showFluidMusicRim: Bool
     let themeColor: NSColor
     var showsMoveOutline = false
+    var edge: NotchEdge = .top
+
+    /// The ears of a left or right outline stand out above and below the content, growing as it morphs.
+    private var sideEar: CGFloat { edge.isVertical ? topCornerRadius * (1 - islandMorph) : 0 }
 
     var animatableData: AnimatablePair<
         AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>,
@@ -448,7 +501,8 @@ struct NotchCardSurface: AnimatableModifier {
             topCornerRadius: topCornerRadius,
             bottomCornerRadius: bottomCornerRadius,
             liquidCurve: useLiquidGlass,
-            islandMorph: islandMorph
+            islandMorph: islandMorph,
+            edge: edge
         )
 
         // These decorations consume already-interpolated geometry. The original content keeps
@@ -460,7 +514,8 @@ struct NotchCardSurface: AnimatableModifier {
                 openSize: CGSize(width: openWidth, height: openHeight),
                 fallbackClosedSize: fallbackClosedSize,
                 closedWidthOverride: useAnimatedClosedWidth ? closedWidth : nil,
-                contentAnchor: contentAnchor
+                contentAnchor: contentAnchor,
+                sideEar: sideEar
             ) {
                 inner
             }
@@ -480,7 +535,8 @@ struct NotchCardSurface: AnimatableModifier {
                     islandMorph: islandMorph,
                     physicalNotchSize: physicalNotchSize,
                     isVisible: isVisible,
-                    showRim: false
+                    showRim: false,
+                    edge: edge
                 )
             }
             .overlay {
@@ -494,7 +550,8 @@ struct NotchCardSurface: AnimatableModifier {
                         showBaseGlassRim: showBaseGlassRim,
                         showFluidMusicRim: showFluidMusicRim,
                         outwardMusicGlow: (physicalNotchSize?.height ?? 0) > 0,
-                        themeColor: themeColor
+                        themeColor: themeColor,
+                        edge: edge
                     )
                 }
                 if showsMoveOutline && isVisible {
@@ -603,6 +660,7 @@ struct NotchGlassBackground: View {
     var showFluidMusicRim: Bool = false
     var themeColor: NSColor = .white
     var showRim: Bool = true
+    var edge: NotchEdge = .top
 
     /// Continuous suppression factor (`0` = full 360° Dynamic Island glass edge, `1` = top bezel
     /// specular line suppressed against screen top edge / physical hardware notch).
@@ -621,7 +679,8 @@ struct NotchGlassBackground: View {
             topCornerRadius: topCornerRadius,
             bottomCornerRadius: bottomCornerRadius,
             liquidCurve: useLiquidGlass,
-            islandMorph: islandMorph
+            islandMorph: islandMorph,
+            edge: edge
         )
     }
 
@@ -633,11 +692,12 @@ struct NotchGlassBackground: View {
                     .mask {
                         // Keep native side/bottom refraction, and smoothly suppress the top 2pt
                         // specular band only while flush against the top bezel (`suppression -> 1`).
+                        // On another edge the band follows the flat side.
                         GeometryReader { geometry in
                             let pad: CGFloat = 16
-                            let totalH = max(1, geometry.size.height + pad * 2)
-                            let cutStop = min(1, (pad + 2) / totalH)
-                            let edgeStop = max(0, cutStop - 0.5 / totalH)
+                            let depth = max(1, edge.depth(of: geometry.size) + pad * 2)
+                            let cutStop = min(1, (pad + 2) / depth)
+                            let edgeStop = max(0, cutStop - 0.5 / depth)
                             Rectangle()
                                 .fill(
                                     LinearGradient(
@@ -652,11 +712,14 @@ struct NotchGlassBackground: View {
                                                 .init(color: .white, location: cutStop),
                                                 .init(color: .white, location: 1.0)
                                             ],
-                                        startPoint: .top,
-                                        endPoint: .bottom
+                                        startPoint: edge.flatSide,
+                                        endPoint: edge.freeSide
                                     )
                                 )
-                                .frame(width: geometry.size.width + pad * 2, height: totalH)
+                                .frame(
+                                    width: max(1, geometry.size.width + pad * 2),
+                                    height: max(1, geometry.size.height + pad * 2)
+                                )
                                 .offset(x: -pad, y: -pad)
                         }
                     }
@@ -664,8 +727,8 @@ struct NotchGlassBackground: View {
                         if suppression > 0.001 {
                             Color.black
                                 .opacity(suppression)
-                                .frame(height: 2)
-                                .frame(maxHeight: .infinity, alignment: .top)
+                                .frame(width: edge.isVertical ? 2 : nil, height: edge.isVertical ? nil : 2)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge.flatSideAlignment)
                                 .clipShape(activeNotchShape)
                         }
                     }
@@ -706,7 +769,8 @@ struct NotchGlassBackground: View {
                     showBaseGlassRim: useLiquidGlass && isVisible && !showFluidMusicRim,
                     showFluidMusicRim: showFluidMusicRim && isVisible,
                     outwardMusicGlow: (physicalNotchSize?.height ?? 0) > 0,
-                    themeColor: themeColor
+                    themeColor: themeColor,
+                    edge: edge
                 )
             }
         }
@@ -762,6 +826,8 @@ struct NotchLiquidGlassRim: View {
     /// displays), preserves the classic inward caustic glass-thickness rim glow.
     var outwardMusicGlow: Bool = false
     var themeColor: NSColor = .white
+    /// Only the outline and its fade turn with the edge; the light keeps coming from above.
+    var edge: NotchEdge = .top
 
     private let haloBleed: CGFloat = 18
     private let glassRimBleed: CGFloat = 6
@@ -784,7 +850,8 @@ struct NotchLiquidGlassRim: View {
             bottomCornerRadius: bottomCornerRadius,
             liquidCurve: liquidCurve,
             islandMorph: islandMorph,
-            includeTopEdge: includeTopEdge
+            includeTopEdge: includeTopEdge,
+            edge: edge
         )
     }
 
@@ -848,7 +915,8 @@ struct NotchLiquidGlassRim: View {
             topCornerRadius: topCornerRadius,
             bottomCornerRadius: bottomCornerRadius,
             liquidCurve: liquidCurve,
-            islandMorph: islandMorph
+            islandMorph: islandMorph,
+            edge: edge
         )
     }
 
@@ -863,10 +931,10 @@ struct NotchLiquidGlassRim: View {
             GeometryReader { geometry in
                 // Smoothly interpolate top-bezel fade from `0` (Hanging Notch) to `1` (Dynamic
                 // Island) so the top specular rim glides in/out continuously during morphing.
-                let height = max(1, geometry.size.height)
-                let clearStop = min(0.02, 1.0 / height)
+                let depth = max(1, edge.depth(of: geometry.size))
+                let clearStop = min(0.02, 1.0 / depth)
                 let fadeDistance: CGFloat = isOpen ? 6.0 : 3.0
-                let fullStop = max(clearStop + 0.01, min(0.14, fadeDistance / height))
+                let fullStop = max(clearStop + 0.01, min(0.14, fadeDistance / depth))
                 LinearGradient(
                     stops: [
                         .init(color: .white.opacity(presence), location: 0.0),
@@ -874,8 +942,8 @@ struct NotchLiquidGlassRim: View {
                         .init(color: .white, location: fullStop),
                         .init(color: .white, location: 1.0)
                     ],
-                    startPoint: .top,
-                    endPoint: .bottom
+                    startPoint: edge.flatSide,
+                    endPoint: edge.freeSide
                 )
             }
         }
@@ -1079,7 +1147,7 @@ struct NotchLiquidGlassRim: View {
         shape: NotchRimShape,
         clipExterior: Bool
     ) -> some View {
-        let topSheenOpacity = 0.03 + 0.12 * topEdgePresence
+        let topSheenOpacity = 0.03 + 0.12 * (edge == .top ? topEdgePresence : 1)
         let rimContent = ZStack {
             // 1. Whisper-fine optical glass edge refraction (replaces heavy inner caustic band)
             let sheen = shape
@@ -1183,7 +1251,7 @@ struct NotchLiquidGlassRim: View {
     ) -> some View {
         SpectrumLightField(
             palette: palette, isCaustic: isCausticPass, isPlaying: showFluidMusicRim,
-            topPresence: topEdgePresence, bleed: canvasBleed
+            topPresence: edge == .top ? topEdgePresence : 1, bleed: canvasBleed
         )
     }
 
