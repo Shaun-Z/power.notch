@@ -794,7 +794,7 @@ struct ContentView: View {
                             .animation(NotchLyricMotion.openAnimation, value: closedAnimatedWidth)
                             .animation(.smooth, value: musicManager.isPlaying)
                     }
-                    .contentShape(NotchHitArea(sideEar: isOnSideEdge ? topCornerRadius : 0))
+                    .contentShape(NotchHitArea(sideEar: isOnSideEdge && isNotchVisible ? topCornerRadius : 0))
                     .onHover { hovering in
                         handleHover(hovering)
                     }
