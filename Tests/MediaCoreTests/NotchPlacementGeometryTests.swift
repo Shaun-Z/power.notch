@@ -1,0 +1,493 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import MediaCore
+
+// Display-local coordinates: top-left origin, y down.
+
+private typealias Geometry = NotchPlacementGeometry
+
+private let external = CGSize(width: 1920, height: 1080)
+private let builtIn = CGSize(width: 1512, height: 982)
+private let builtInNotch = CGRect(x: 1512 / 2 - 92.5, y: 0, width: 185, height: 32)
+private let pillMetrics = NotchSurfaceMetrics(
+    islandSize: CGSize(width: 260, height: 30), notchSize: CGSize(width: 272, height: 30), sideEar: 6
+)
+private let cardMetrics = NotchSurfaceMetrics(
+    islandSize: CGSize(width: 640, height: 226), notchSize: CGSize(width: 684, height: 226), sideEar: 22
+)
+
+private func rect(center: CGPoint, _ size: CGSize) -> CGRect {
+    CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
+}
+
+private func contains(_ outer: CGRect, _ inner: CGRect) -> Bool {
+    outer.insetBy(dx: -0.01, dy: -0.01).contains(inner)
+}
+
+private func area(_ size: CGSize = external, insets: NotchEdgeInsets = .init()) -> NotchDisplayArea {
+    NotchDisplayArea(size: size, insets: insets)
+}
+
+private func origin(_ size: CGSize = external, mode: NotchDisplayMode = .auto) -> NotchClosedPlacement {
+    let silhouette = NotchSilhouette.resolve(isAtOrigin: true, attachedEdge: nil, mode: mode)
+    return .init(
+        frame: Geometry.originFrame(displaySize: size, surfaceSize: pillMetrics.outerSize(for: silhouette)),
+        silhouette: silhouette
+    )
+}
+
+private func drag(
+    _ x: CGFloat, _ y: CGFloat, from previous: NotchDragAnchor = .free, mode: NotchDisplayMode = .auto,
+    insets: NotchEdgeInsets = .init()
+) -> NotchDragUpdate {
+    Geometry.dragUpdate(
+        center: CGPoint(x: x, y: y), previous: previous, mode: mode, metrics: pillMetrics,
+        area: area(insets: insets), origin: origin(mode: mode)
+    )
+}
+
+/// The body center whose distance to `edge` is `distance`, away from every other edge.
+private func center(_ distance: CGFloat, from edge: NotchEdge) -> CGPoint {
+    switch edge {
+    case .top: return CGPoint(x: 400, y: distance + 15)
+    case .bottom: return CGPoint(x: 400, y: external.height - distance - 15)
+    case .left: return CGPoint(x: distance + 130, y: 500)
+    case .right: return CGPoint(x: external.width - distance - 130, y: 500)
+    }
+}
+
+// MARK: Shape and mode
+
+@Test func silhouetteCoversEveryCombination() {
+    for edge in [nil] + NotchEdge.allCases.map(Optional.some) {
+        let notch: NotchSilhouette = edge.map(NotchSilhouette.notch) ?? .island
+        #expect(NotchSilhouette.resolve(isAtOrigin: true, attachedEdge: edge, mode: .auto) == .notch(.top))
+        #expect(NotchSilhouette.resolve(isAtOrigin: true, attachedEdge: edge, mode: .notch) == .notch(.top))
+        #expect(NotchSilhouette.resolve(isAtOrigin: true, attachedEdge: edge, mode: .island) == .island)
+        #expect(NotchSilhouette.resolve(isAtOrigin: false, attachedEdge: edge, mode: .auto) == notch)
+        #expect(NotchSilhouette.resolve(isAtOrigin: false, attachedEdge: edge, mode: .notch) == notch)
+        #expect(NotchSilhouette.resolve(isAtOrigin: false, attachedEdge: edge, mode: .island) == .island)
+    }
+}
+
+@Test func modeIsInferredFromEarlierShapeKeys() {
+    for physical in [false, true] {
+        for legacyOverride in [nil, false, true] as [Bool?] {
+            for legacyDefault in [nil, false, true] as [Bool?] {
+                let mode = NotchDisplayMode.resolve(
+                    override: nil, defaultMode: nil,
+                    legacyOverride: legacyOverride, legacyDefault: legacyDefault, hasPhysicalNotch: physical
+                )
+                // The rule of earlier versions (`resolvedDynamicIslandMode`).
+                let legacyIsland = legacyOverride ?? legacyDefault ?? !physical
+                if mode == .auto {
+                    #expect(legacyDefault == nil && legacyIsland == !physical)
+                } else {
+                    #expect(mode == (legacyIsland ? .island : .notch))
+                    #expect(legacyDefault != nil || legacyIsland == physical)
+                }
+                for newValue in NotchDisplayMode.allCases {
+                    #expect(NotchDisplayMode.resolve(
+                        override: newValue, defaultMode: .auto,
+                        legacyOverride: legacyOverride, legacyDefault: legacyDefault, hasPhysicalNotch: physical
+                    ) == newValue)
+                    #expect(NotchDisplayMode.resolve(
+                        override: nil, defaultMode: newValue,
+                        legacyOverride: legacyOverride, legacyDefault: legacyDefault, hasPhysicalNotch: physical
+                    ) == newValue)
+                }
+            }
+        }
+    }
+}
+
+// MARK: Origin
+
+@Test func originMatchesTheFixedTopCenterLayout() {
+    // powerNotchApp.positionWindow and the drag detector region before the notch could move.
+    for size in [external, builtIn] {
+        let window = CGSize(width: 720, height: 276)
+        #expect(Geometry.originFrame(displaySize: size, surfaceSize: window)
+            == CGRect(x: size.width / 2 - 360, y: 0, width: 720, height: 276))
+        #expect(Geometry.dropRegion(pill: nil, displaySize: size, openSize: CGSize(width: 640, height: 226))
+            == CGRect(x: size.width / 2 - 320, y: 0, width: 640, height: 226))
+    }
+    #expect(Geometry.originFrame(displaySize: external, surfaceSize: pillMetrics.islandSize, verticalOffset: -12).minY == -12)
+    #expect(Geometry.closedPlacement(
+        record: nil, mode: .notch, metrics: pillMetrics, area: area(), physicalNotch: nil
+    ) == nil)
+}
+
+// MARK: Clamping
+
+@Test func clampKeepsFramesInsideAndCentersOversizedOnes() {
+    let bounds = CGRect(x: 10, y: 20, width: 300, height: 200)
+    let size = CGSize(width: 100, height: 40)
+    func clamped(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+        Geometry.clamp(CGRect(origin: CGPoint(x: x, y: y), size: size), to: bounds).origin
+    }
+    #expect(clamped(-500, 100) == CGPoint(x: 10, y: 100))
+    #expect(clamped(500, 100) == CGPoint(x: 210, y: 100))
+    #expect(clamped(100, -500) == CGPoint(x: 100, y: 20))
+    #expect(clamped(100, 500) == CGPoint(x: 100, y: 180))
+    #expect(clamped(-500, 500) == CGPoint(x: 10, y: 180))
+    #expect(Geometry.clamp(CGRect(x: 0, y: 0, width: 400, height: 40), to: bounds).midX == bounds.midX)
+    #expect(Geometry.clamp(CGRect(x: 0, y: 0, width: 0, height: 0), to: bounds).origin == CGPoint(x: 10, y: 20))
+}
+
+@Test func unusableInsetsFallBackToThePhysicalEdges() {
+    let full = CGRect(origin: .zero, size: external)
+    #expect(area(insets: .init(top: -5, bottom: .nan, left: .infinity, right: 0)).bounds == full)
+    #expect(area(insets: .init(top: 600, bottom: 600)).bounds == full)
+    #expect(area(insets: .init(bottom: 81)).bounds == CGRect(x: 0, y: 0, width: 1920, height: 999))
+}
+
+// MARK: Stored placement
+
+@Test func recordsSurviveARoundTrip() throws {
+    let frame = CGRect(x: 700.3, y: 412.7, width: 260, height: 30)
+    let record = try #require(NotchPlacementRecord(frame: frame, attachedEdge: nil, displaySize: external))
+    let decoded = try JSONDecoder().decode(NotchPlacementRecord.self, from: JSONEncoder().encode(record))
+    #expect(decoded == record)
+    let shown = try #require(Geometry.closedPlacement(
+        record: decoded, mode: .auto, metrics: pillMetrics, area: area(), physicalNotch: nil
+    ))
+    #expect(abs(shown.frame.minX - frame.minX) <= 0.5)
+    #expect(abs(shown.frame.minY - frame.minY) <= 0.5)
+    #expect(shown.silhouette == .island)
+}
+
+@Test func recordsStayAttachedAndOnScreenOnOtherResolutions() throws {
+    for edge in NotchEdge.allCases {
+        for size in [CGSize(width: 1024, height: 640), builtIn, CGSize(width: 3840, height: 2160)] {
+            let record = NotchPlacementRecord(x: 0.98, y: 0.97, attachedEdge: edge)
+            let shown = try #require(Geometry.closedPlacement(
+                record: record, mode: .auto, metrics: pillMetrics, area: area(size), physicalNotch: nil
+            ))
+            #expect(shown.silhouette == .notch(edge))
+            #expect(contains(CGRect(origin: .zero, size: size), shown.frame))
+            #expect(Geometry.distance(from: shown.frame, to: edge, in: CGRect(origin: .zero, size: size)) == 0)
+        }
+    }
+}
+
+@Test func damagedRecordsMeanTheOriginAndOutOfRangeOnesAreClamped() throws {
+    for bad in [Double.nan, .infinity, -.infinity] {
+        #expect(NotchPlacementRecord(x: bad, y: 0.5, attachedEdge: nil).center(in: external) == nil)
+        #expect(NotchPlacementRecord(x: 0.5, y: bad, attachedEdge: .left).center(in: external) == nil)
+    }
+    #expect(NotchPlacementRecord(x: -3, y: 9, attachedEdge: nil).center(in: external) == CGPoint(x: 0, y: 1080))
+    #expect(NotchPlacementRecord(frame: .zero, attachedEdge: nil, displaySize: .zero) == nil)
+}
+
+@Test func widerContentMovesThePillWithoutChangingTheRecord() throws {
+    let record = NotchPlacementRecord(x: 0.95, y: 0.5, attachedEdge: nil)
+    var wide = pillMetrics
+    wide.islandSize.width = 640
+    func shown(_ metrics: NotchSurfaceMetrics) -> CGRect? {
+        Geometry.closedPlacement(record: record, mode: .auto, metrics: metrics, area: area(), physicalNotch: nil)?.frame
+    }
+    let before = try #require(shown(pillMetrics))
+    #expect(shown(wide)?.maxX == external.width)
+    #expect(shown(pillMetrics) == before)
+}
+
+@Test func notchModeSettlesFloatingRecordsOnTheNearestEdge() {
+    let cases: [(Double, Double, NotchEdge)] = [(0.4, 0.1, .top), (0.4, 0.9, .bottom), (0.1, 0.5, .left), (0.9, 0.5, .right)]
+    for (x, y, edge) in cases {
+        #expect(Geometry.closedPlacement(
+            record: .init(x: x, y: y, attachedEdge: nil), mode: .notch, metrics: pillMetrics, area: area(), physicalNotch: nil
+        )?.silhouette == .notch(edge))
+    }
+}
+
+@Test func eachEdgeUsesItsOwnInset() throws {
+    let insets = NotchEdgeInsets(top: 3, bottom: 81, left: 70, right: 65)
+    let bounds = area(insets: insets).bounds
+    for edge in NotchEdge.allCases {
+        let frame = try #require(Geometry.closedPlacement(
+            record: .init(x: 0.3, y: 0.4, attachedEdge: edge), mode: .auto,
+            metrics: pillMetrics, area: area(insets: insets), physicalNotch: nil
+        )).frame
+        switch edge {
+        case .top: #expect(frame.minY == 3)
+        case .bottom: #expect(frame.maxY == 999)
+        case .left: #expect(frame.minX == 70)
+        case .right: #expect(frame.maxX == 1855)
+        }
+        #expect(contains(bounds, frame))
+    }
+}
+
+@Test func theClosedPillAvoidsTheHardwareNotch() throws {
+    func shown(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ edge: NotchEdge?, on size: CGSize = builtIn) throws -> NotchClosedPlacement {
+        let metrics = NotchSurfaceMetrics(
+            islandSize: CGSize(width: width, height: 30), notchSize: CGSize(width: width + 12, height: 30), sideEar: 6
+        )
+        let notch = CGRect(x: size.width / 2 - 92.5, y: 0, width: 185, height: 32)
+        let result = try #require(Geometry.closedPlacement(
+            record: .init(x: x / size.width, y: y / size.height, attachedEdge: edge), mode: .auto,
+            metrics: metrics, area: area(size), physicalNotch: notch
+        ))
+        #expect(!Geometry.overlaps(result.frame, notch))
+        #expect(contains(CGRect(origin: .zero, size: size), result.frame))
+        return result
+    }
+    #expect(try shown(600, 15, 300, .top).frame.maxX == builtInNotch.minX)
+    #expect(try shown(900, 15, 300, .top).frame.minX == builtInNotch.maxX)
+    #expect(try shown(900, 15, 300, .top).silhouette == .notch(.top))
+    // No room on either side of the hardware notch: below it, and no longer a notch.
+    let below = try shown(400, 15, 640, .top, on: CGSize(width: 1280, height: 800))
+    #expect(below.frame.minY == 32 && below.silhouette == .island && below.frame.height == 30)
+    // A pill on the left edge stays on it.
+    let left = try shown(320, 21, 640, .left, on: CGSize(width: 1280, height: 800))
+    #expect(left.frame.minX == 0 && left.frame.minY == 32 && left.silhouette == .notch(.left))
+}
+
+// MARK: Dragging
+
+@Test func edgesAttachAt12AndReleaseBeyond20() {
+    for edge in NotchEdge.allCases {
+        func anchor(_ distance: CGFloat, from previous: NotchDragAnchor, mode: NotchDisplayMode = .auto) -> NotchDragAnchor {
+            let point = center(distance, from: edge)
+            return drag(point.x, point.y, from: previous, mode: mode).anchor
+        }
+        for mode in [NotchDisplayMode.auto, .notch] {
+            #expect(anchor(12.5, from: .free, mode: mode) == .free)
+            #expect(anchor(12, from: .free, mode: mode) == .edge(edge))
+            #expect(anchor(20, from: .edge(edge), mode: mode) == .edge(edge))
+            #expect(anchor(20.5, from: .edge(edge), mode: mode) == .free)
+            #expect(anchor(-200, from: .free, mode: mode) == .edge(edge))
+        }
+        let snapped = center(12, from: edge)
+        #expect(drag(snapped.x, snapped.y).placement.silhouette == .notch(edge))
+        // Dynamic Island mode has no magnet, but remembers the edge it is pushed against.
+        #expect(anchor(1, from: .free, mode: .island) == .free)
+        #expect(anchor(-5, from: .free, mode: .island) == .edge(edge))
+        let pushed = center(-5, from: edge)
+        #expect(drag(pushed.x, pushed.y, mode: .island).placement.silhouette == .island)
+    }
+}
+
+@Test func theOriginAttachesAt16By12AndReleasesBeyond24Or20() {
+    let home = CGPoint(x: origin().frame.midX, y: origin().frame.midY)
+    func anchor(_ dx: CGFloat, _ dy: CGFloat, from previous: NotchDragAnchor, mode: NotchDisplayMode = .auto) -> NotchDragAnchor {
+        drag(home.x + dx, home.y + dy, from: previous, mode: mode).anchor
+    }
+    for mode in NotchDisplayMode.allCases {
+        for sign in [-1.0, 1.0] as [CGFloat] {
+            #expect(anchor(16 * sign, 12, from: .free, mode: mode) == .origin)
+            #expect(anchor(17 * sign, 0, from: .free, mode: mode) != .origin)
+            #expect(anchor(0, 13, from: .free, mode: mode) != .origin)
+            #expect(anchor(24 * sign, 20, from: .origin, mode: mode) == .origin)
+            #expect(anchor(25 * sign, 0, from: .origin, mode: mode) != .origin)
+            #expect(anchor(0, 21, from: .origin, mode: mode) != .origin)
+        }
+    }
+    #expect(anchor(0, 0, from: .edge(.top)) == .origin)
+    // Leaving the origin decides about edges afresh.
+    #expect(anchor(25, 0, from: .origin) == .edge(.top))
+    #expect(anchor(0, 21, from: .origin) == .free)
+    #expect(drag(home.x, home.y, mode: .island).placement == origin(mode: .island))
+}
+
+@Test func cornersKeepTheCurrentEdgeAndPreferTheNearestNewOne() {
+    let nearLeft: CGFloat = 130 + 4, nearTop: CGFloat = 15 + 8
+    #expect(drag(nearLeft, nearTop).anchor == .edge(.left))
+    #expect(drag(130 + 8, 15 + 4).anchor == .edge(.top))
+    #expect(drag(nearLeft, nearTop, from: .edge(.top)).anchor == .edge(.top))
+    #expect(drag(130 + 5, 15 + 5).anchor == .edge(.top))
+    #expect(drag(-90, -90).anchor == .edge(.top))
+    #expect(drag(5000, -90).anchor == .edge(.top))
+    #expect(drag(-90, 5000).anchor == .edge(.bottom))
+    #expect(drag(5000, 5000).anchor == .edge(.bottom))
+    // The ears stay on screen in the corner too.
+    #expect(drag(130, 15 + 13, from: .edge(.left)).placement.frame.minY == 7)
+    #expect(drag(130, -40, from: .edge(.left)).placement.frame.minY == 0)
+}
+
+@Test func releasingStoresTheUsersPosition() {
+    func record(_ update: NotchDragUpdate, _ mode: NotchDisplayMode, notch: CGRect? = nil) -> NotchPlacementRecord? {
+        Geometry.releaseRecord(update, mode: mode, area: area(), physicalNotch: notch)
+    }
+    #expect(record(drag(960, 15), .auto) == nil)
+    let floating = NotchPlacementRecord(x: Double(300) / 1920, y: Double(500) / 1080, attachedEdge: nil)
+    #expect(record(drag(300, 500), .auto) == floating)
+    #expect(record(drag(300, 500, mode: .notch), .notch)?.attachedEdge == .left)
+    #expect(record(drag(300, 20), .auto)?.attachedEdge == .top)
+    let notch = CGRect(x: 867.5, y: 0, width: 185, height: 32)
+    #expect(record(drag(800, 15), .auto, notch: notch) == nil)
+    #expect(record(drag(500, 15), .auto, notch: notch) != nil)
+}
+
+// MARK: Opening
+
+@Test func theCardOpensOnScreenInTheRightDirection() throws {
+    for (size, notch) in [(external, nil), (builtIn, builtInNotch)] as [(CGSize, CGRect?)] {
+        let display = CGRect(origin: .zero, size: size)
+        for mode in [NotchDisplayMode.auto, .island] {
+            for edge in [nil] + NotchEdge.allCases.map(Optional.some) {
+                for x in [0.0, 0.5, 1.0] {
+                    for y in [0.0, 0.5, 1.0] {
+                        let closed = try #require(Geometry.closedPlacement(
+                            record: .init(x: x, y: y, attachedEdge: edge), mode: mode,
+                            metrics: pillMetrics, area: area(size), physicalNotch: notch
+                        ))
+                        let open = Geometry.expansion(
+                            from: closed, closedMetrics: pillMetrics, cardMetrics: cardMetrics,
+                            area: area(size), physicalNotch: notch
+                        )
+                        let context: Comment = "\(size) \(mode) \(String(describing: edge)) \(x) \(y)"
+                        #expect(contains(display, open.cardFrame), context)
+                        #expect(contains(display, open.accessoryFrame), context)
+                        #expect(!Geometry.overlaps(open.cardFrame, open.accessoryFrame) || edge?.isVertical == true, context)
+                        #expect(open.cardFrame.size == cardMetrics.outerSize(for: open.silhouette), context)
+                        if let notch, Geometry.overlaps(open.cardFrame, notch) { Issue.record(context) }
+                        if open.silhouette == closed.silhouette {
+                            if let flat = open.silhouette.edge {
+                                #expect(Geometry.distance(from: open.cardFrame, to: flat, in: display) == 0, context)
+                            }
+                        } else {
+                            #expect(open.silhouette == .island && open.cardFrame.minY == notch?.maxY, context)
+                        }
+                        switch open.silhouette {
+                        case .notch(.top): #expect(open.growth == .down, context)
+                        case .notch(.bottom): #expect(open.growth == .up, context)
+                        default:
+                            // A recorded top or bottom edge decides the row, whatever `y` says.
+                            let atBottom = edge == .bottom || (y == 1 && edge != .top)
+                            #expect(open.growth == (atBottom ? .up : .down), context)
+                        }
+                        for point in [closed.frame, open.cardFrame].map({ CGPoint(x: $0.midX, y: $0.midY) }) {
+                            #expect(Geometry.isInsideHoverRegion(point, pill: closed.frame, card: open.cardFrame), context)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Test func theIslandOpensUpwardsOnlyWithoutRoomBelow() {
+    func open(top: CGFloat) -> NotchExpansion {
+        Geometry.expansion(
+            from: .init(frame: CGRect(x: 800, y: top, width: 260, height: 30), silhouette: .island),
+            closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area(), physicalNotch: nil
+        )
+    }
+    // 226pt card plus the 20pt lyric strip.
+    #expect(open(top: 1080 - 246).growth == .down)
+    #expect(open(top: 1080 - 246).cardFrame.minY == 834)
+    #expect(open(top: 1080 - 245).growth == .up)
+    #expect(open(top: 1080 - 245).cardFrame.maxY == 865)
+    #expect(open(top: 1080 - 245).accessoryFrame.maxY == open(top: 1080 - 245).cardFrame.minY)
+}
+
+@Test func tinyDisplaysOpenDownwards() {
+    let open = Geometry.expansion(
+        from: .init(frame: CGRect(x: 200, y: 150, width: 260, height: 30), silhouette: .island),
+        closedMetrics: pillMetrics, cardMetrics: cardMetrics,
+        area: area(CGSize(width: 800, height: 300)), physicalNotch: nil
+    )
+    #expect(open.growth == .down)
+    #expect(open.accessoryFrame.maxY == 300)
+}
+
+// MARK: Regions
+
+@Test func theHoverRegionBridgesTheGapOnly() {
+    let pill = CGRect(x: 300, y: 0, width: 200, height: 20)
+    let card = CGRect(x: 100, y: 32, width: 640, height: 226)
+    #expect(Geometry.isInsideHoverRegion(CGPoint(x: 400, y: 26), pill: pill, card: card))
+    #expect(!Geometry.isInsideHoverRegion(CGPoint(x: 200, y: 26), pill: pill, card: card))
+    #expect(!Geometry.isInsideHoverRegion(CGPoint(x: 400, y: 300), pill: pill, card: card))
+    #expect(Geometry.isInsideHoverRegion(CGPoint(x: 400, y: 26), pill: card, card: pill))
+}
+
+@Test func theMovedDropRegionHugsThePill() {
+    let openSize = CGSize(width: 640, height: 226)
+    #expect(Geometry.dropRegion(pill: CGRect(x: 500, y: 500, width: 200, height: 30), displaySize: external, openSize: openSize)
+        == CGRect(x: 480, y: 480, width: 240, height: 70))
+    #expect(Geometry.dropRegion(pill: CGRect(x: 0, y: 500, width: 200, height: 30), displaySize: external, openSize: openSize)
+        == CGRect(x: 0, y: 480, width: 220, height: 70))
+}
+
+@Test func windowsContainTheirContentAnywhereOnScreen() throws {
+    var generator = SeededGenerator(state: 42)
+    var anchor = NotchDragAnchor.origin
+    for _ in 0..<2000 {
+        let size = Bool.random(using: &generator) ? external : builtIn
+        let notch = size == builtIn ? builtInNotch : nil
+        let display = CGRect(origin: .zero, size: size)
+        let mode = NotchDisplayMode.allCases.randomElement(using: &generator)!
+        let area = area(size, insets: .init(bottom: .random(in: 0...90, using: &generator)))
+        let update = Geometry.dragUpdate(
+            center: CGPoint(
+                x: .random(in: -200...size.width + 200, using: &generator),
+                y: .random(in: -200...size.height + 200, using: &generator)
+            ),
+            previous: anchor, mode: mode, metrics: pillMetrics, area: area, origin: origin(size, mode: mode)
+        )
+        anchor = update.anchor
+        #expect(contains(area.bounds, update.placement.frame))
+
+        let dragWindow = Geometry.dragWindowFrame(pill: update.placement.frame, windowSize: CGSize(width: 720, height: 276))
+        let onScreen = dragWindow.intersection(display)
+        #expect(onScreen.width >= 360)
+        #expect(onScreen.height >= 138)
+
+        guard let record = Geometry.releaseRecord(update, mode: mode, area: area, physicalNotch: notch) else { continue }
+        let closed = try #require(Geometry.closedPlacement(
+            record: record, mode: mode, metrics: pillMetrics, area: area, physicalNotch: notch
+        ))
+        let open = Geometry.expansion(
+            from: closed, closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area, physicalNotch: notch
+        )
+        let window = Geometry.windowFrame(
+            pill: closed.frame, expansion: open, margin: CGSize(width: 18, height: 26), displaySize: size
+        )
+        #expect(contains(display, window))
+        for content in [closed.frame, open.cardFrame, open.accessoryFrame] {
+            #expect(contains(window, content))
+            #expect(contains(area.bounds, content))
+        }
+        // Without content changes, releasing leaves the pill where it was dropped.
+        if mode != .notch || update.placement.silhouette != .island {
+            #expect(abs(closed.frame.midX - update.placement.frame.midX) < 0.01)
+            #expect(abs(closed.frame.midY - update.placement.frame.midY) < 0.01)
+        }
+    }
+}
+
+// MARK: Outline orientation
+
+@Test func theFlatSideLandsOnItsEdge() {
+    let rect = CGRect(x: 40, y: 60, width: 260, height: 42)
+    for edge in NotchEdge.allCases {
+        let canonical = CGRect(origin: .zero, size: Geometry.canonicalSize(for: rect.size, edge: edge))
+        let transform = Geometry.edgeTransform(for: edge, in: rect)
+        #expect(canonical.applying(transform) == rect)
+        let flat = [CGPoint(x: 0, y: 0), CGPoint(x: canonical.maxX, y: 0)].map { $0.applying(transform) }
+        for point in flat {
+            switch edge {
+            case .top: #expect(point.y == rect.minY)
+            case .bottom: #expect(point.y == rect.maxY)
+            case .left: #expect(point.x == rect.minX)
+            case .right: #expect(point.x == rect.maxX)
+            }
+        }
+    }
+}
+
+private struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}

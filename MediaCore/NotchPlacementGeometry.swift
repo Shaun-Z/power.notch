@@ -1,0 +1,545 @@
+import CoreGraphics
+import Foundation
+
+// Pure geometry for the movable notch / Dynamic Island.
+//
+// Every rect here is in display-local coordinates: origin at the display's top-left corner, y pointing
+// down. The app target converts to and from AppKit's global coordinates in one place, so negative
+// origins of external displays never reach these rules.
+
+/// A display edge the notch can hang from. Declaration order is the tie-break priority.
+enum NotchEdge: String, CaseIterable, Codable, Sendable {
+    case top
+    case bottom
+    case left
+    case right
+
+    var isVertical: Bool { self == .left || self == .right }
+}
+
+/// The per-display shape choice. Off is stored separately as display visibility.
+enum NotchDisplayMode: String, CaseIterable, Codable, Sendable {
+    /// A notch while it touches an edge, a Dynamic Island everywhere else.
+    case auto
+    /// Always a Dynamic Island.
+    case island
+    /// Always a notch: it settles on the nearest edge when released.
+    case notch
+
+    /// Reads the new keys first, then infers a mode from the shape keys of earlier versions.
+    /// - Parameters:
+    ///   - legacyOverride: this display's value in `displayDynamicIslandShape`.
+    ///   - legacyDefault: `dynamicIslandShape`, only ever written by the "All ..." buttons.
+    static func resolve(
+        override: NotchDisplayMode?,
+        defaultMode: NotchDisplayMode?,
+        legacyOverride: Bool?,
+        legacyDefault: Bool?,
+        hasPhysicalNotch: Bool
+    ) -> NotchDisplayMode {
+        if let mode = override ?? defaultMode { return mode }
+        if let legacyDefault {
+            return (legacyOverride ?? legacyDefault) ? .island : .notch
+        }
+        // Changing one display used to write the hardware default for the others too, so only a value
+        // that differs from the hardware default is known to be the user's own choice.
+        let hardwareDefault = !hasPhysicalNotch
+        guard let legacyOverride, legacyOverride != hardwareDefault else { return .auto }
+        return legacyOverride ? .island : .notch
+    }
+}
+
+/// The outline to draw.
+enum NotchSilhouette: Equatable, Sendable {
+    case island
+    /// A notch whose flat side lies on the given edge.
+    case notch(NotchEdge)
+
+    var edge: NotchEdge? {
+        if case .notch(let edge) = self { return edge }
+        return nil
+    }
+
+    static func resolve(isAtOrigin: Bool, attachedEdge: NotchEdge?, mode: NotchDisplayMode) -> NotchSilhouette {
+        if mode == .island { return .island }
+        if isAtOrigin { return .notch(.top) }
+        return attachedEdge.map(NotchSilhouette.notch) ?? .island
+    }
+}
+
+/// How far each edge's usable line sits inside the physical display edge (for example, a Dock).
+struct NotchEdgeInsets: Equatable, Sendable {
+    var top: CGFloat = 0
+    var bottom: CGFloat = 0
+    var left: CGFloat = 0
+    var right: CGFloat = 0
+}
+
+/// A display and the lines the notch may rest on.
+struct NotchDisplayArea: Equatable, Sendable {
+    var size: CGSize
+    var insets = NotchEdgeInsets()
+
+    /// The rect the visible outline has to stay in. Unusable insets are ignored.
+    var bounds: CGRect {
+        func usable(_ value: CGFloat) -> CGFloat { value.isFinite ? max(0, value) : 0 }
+        let left = usable(insets.left), right = usable(insets.right)
+        let top = usable(insets.top), bottom = usable(insets.bottom)
+        let horizontal = left + right < size.width
+        let vertical = top + bottom < size.height
+        return CGRect(
+            x: horizontal ? left : 0,
+            y: vertical ? top : 0,
+            width: horizontal ? size.width - left - right : size.width,
+            height: vertical ? size.height - top - bottom : size.height
+        )
+    }
+}
+
+/// Sizes of one surface (the closed pill or the open card) in each outline.
+struct NotchSurfaceMetrics: Equatable, Sendable {
+    /// The Dynamic Island outline, which is also the body between the ears on the left and right edges.
+    var islandSize: CGSize
+    /// The outline on the top and bottom edges, including both ears.
+    var notchSize: CGSize
+    /// How far each ear sticks out above and below the body on the left and right edges.
+    var sideEar: CGFloat
+
+    /// Size of the complete visible outline.
+    func outerSize(for silhouette: NotchSilhouette) -> CGSize {
+        switch silhouette {
+        case .island:
+            return islandSize
+        case .notch(let edge):
+            return edge.isVertical
+                ? CGSize(width: islandSize.width, height: islandSize.height + 2 * sideEar)
+                : notchSize
+        }
+    }
+
+    func verticalEar(for silhouette: NotchSilhouette) -> CGFloat {
+        silhouette.edge?.isVertical == true ? sideEar : 0
+    }
+}
+
+/// A position chosen by the user, stored per display.
+struct NotchPlacementRecord: Equatable, Codable, Sendable {
+    /// Center of the pill as a fraction of the display's size.
+    var x: Double
+    var y: Double
+    var attachedEdge: NotchEdge?
+
+    init(x: Double, y: Double, attachedEdge: NotchEdge?) {
+        self.x = x
+        self.y = y
+        self.attachedEdge = attachedEdge
+    }
+
+    init?(frame: CGRect, attachedEdge: NotchEdge?, displaySize: CGSize) {
+        guard displaySize.width > 0, displaySize.height > 0 else { return nil }
+        let x = Double(frame.midX / displaySize.width)
+        let y = Double(frame.midY / displaySize.height)
+        guard x.isFinite, y.isFinite else { return nil }
+        self.init(x: min(1, max(0, x)), y: min(1, max(0, y)), attachedEdge: attachedEdge)
+    }
+
+    /// `nil` when the record is damaged, which means the notch belongs at the origin.
+    func center(in displaySize: CGSize) -> CGPoint? {
+        guard x.isFinite, y.isFinite else { return nil }
+        return CGPoint(
+            x: CGFloat(min(1, max(0, x))) * displaySize.width,
+            y: CGFloat(min(1, max(0, y))) * displaySize.height
+        )
+    }
+}
+
+/// Where a closed pill is shown.
+struct NotchClosedPlacement: Equatable, Sendable {
+    /// The complete visible outline, ears included.
+    var frame: CGRect
+    var silhouette: NotchSilhouette
+}
+
+/// What a drag currently holds on to.
+enum NotchDragAnchor: Equatable, Sendable {
+    case origin
+    case edge(NotchEdge)
+    case free
+}
+
+struct NotchDragUpdate: Equatable, Sendable {
+    var placement: NotchClosedPlacement
+    var anchor: NotchDragAnchor
+}
+
+/// Where an open card is shown.
+struct NotchExpansion: Equatable, Sendable {
+    enum Growth: Equatable, Sendable {
+        case down
+        case up
+    }
+
+    /// The complete visible outline, ears included.
+    var cardFrame: CGRect
+    var silhouette: NotchSilhouette
+    var growth: Growth
+    /// The strip next to the card that shows lyrics on tabs other than Home.
+    var accessoryFrame: CGRect
+}
+
+enum NotchPlacementGeometry {
+    static let edgeAttachDistance: CGFloat = 12
+    static let edgeReleaseDistance: CGFloat = 20
+    static let originAttachDistance = CGSize(width: 16, height: 12)
+    static let originReleaseDistance = CGSize(width: 24, height: 20)
+    static let accessoryHeight: CGFloat = 20
+    static let accessoryHorizontalInset: CGFloat = 56
+    static let dropRegionPadding: CGFloat = 20
+
+    // MARK: Origin
+
+    /// Top center, moved by the Developer Options vertical offset.
+    static func originFrame(displaySize: CGSize, surfaceSize: CGSize, verticalOffset: CGFloat = 0) -> CGRect {
+        CGRect(
+            x: displaySize.width / 2 - surfaceSize.width / 2,
+            y: verticalOffset,
+            width: surfaceSize.width,
+            height: surfaceSize.height
+        )
+    }
+
+    // MARK: Basic placement
+
+    /// Moves `frame` inside `bounds`; an axis that does not fit is centered.
+    static func clamp(_ frame: CGRect, to bounds: CGRect) -> CGRect {
+        func position(_ start: CGFloat, _ length: CGFloat, _ low: CGFloat, _ available: CGFloat) -> CGFloat {
+            length > available
+                ? low + (available - length) / 2
+                : min(max(start, low), low + available - length)
+        }
+        return CGRect(
+            x: position(frame.minX, frame.width, bounds.minX, bounds.width),
+            y: position(frame.minY, frame.height, bounds.minY, bounds.height),
+            width: frame.width,
+            height: frame.height
+        )
+    }
+
+    /// Centers a surface on `center`, keeps it in `bounds` and puts its flat side on `edge`.
+    static func frame(center: CGPoint, size: CGSize, edge: NotchEdge?, in bounds: CGRect) -> CGRect {
+        var frame = clamp(
+            CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height),
+            to: bounds
+        )
+        switch edge {
+        case .top: frame.origin.y = bounds.minY
+        case .bottom: frame.origin.y = bounds.maxY - size.height
+        case .left: frame.origin.x = bounds.minX
+        case .right: frame.origin.x = bounds.maxX - size.width
+        case nil: break
+        }
+        return frame
+    }
+
+    /// Distance from the body (without ears) to each edge. A body pushed past an edge counts as 0.
+    static func distance(from body: CGRect, to edge: NotchEdge, in bounds: CGRect) -> CGFloat {
+        switch edge {
+        case .top: return max(0, body.minY - bounds.minY)
+        case .bottom: return max(0, bounds.maxY - body.maxY)
+        case .left: return max(0, body.minX - bounds.minX)
+        case .right: return max(0, bounds.maxX - body.maxX)
+        }
+    }
+
+    /// The closest edge within `limit`; equal distances follow `NotchEdge`'s declaration order.
+    static func nearestEdge(to body: CGRect, in bounds: CGRect, within limit: CGFloat = .infinity) -> NotchEdge? {
+        var best: (edge: NotchEdge, distance: CGFloat)?
+        for edge in NotchEdge.allCases {
+            let distance = distance(from: body, to: edge, in: bounds)
+            if distance <= limit, distance < (best?.distance ?? .infinity) { best = (edge, distance) }
+        }
+        return best?.edge
+    }
+
+    /// True when the rects share an area; rects that only touch do not overlap.
+    static func overlaps(_ a: CGRect, _ b: CGRect) -> Bool {
+        let tolerance: CGFloat = 0.01
+        return min(a.maxX, b.maxX) - max(a.minX, b.minX) > tolerance
+            && min(a.maxY, b.maxY) - max(a.minY, b.minY) > tolerance
+    }
+
+    // MARK: Stored placement
+
+    /// Turns a stored record into the frame to show now. Returns `nil` when the notch belongs at the
+    /// origin. The result is never written back, so a pill that had to move to fit wider content
+    /// returns to the user's position when the content shrinks.
+    static func closedPlacement(
+        record: NotchPlacementRecord?,
+        mode: NotchDisplayMode,
+        metrics: NotchSurfaceMetrics,
+        area: NotchDisplayArea,
+        physicalNotch: CGRect?
+    ) -> NotchClosedPlacement? {
+        guard let record, let center = record.center(in: area.size) else { return nil }
+        let bounds = area.bounds
+        var edge = record.attachedEdge
+        if edge == nil, mode == .notch {
+            edge = nearestEdge(to: body(center: center, metrics: metrics), in: bounds)
+        }
+        let silhouette = NotchSilhouette.resolve(isAtOrigin: false, attachedEdge: edge, mode: mode)
+        let placement = NotchClosedPlacement(
+            frame: frame(center: center, size: metrics.outerSize(for: silhouette), edge: edge, in: bounds),
+            silhouette: silhouette
+        )
+        guard let physicalNotch, overlaps(placement.frame, physicalNotch) else { return placement }
+        return avoiding(physicalNotch, placement: placement, edge: edge, metrics: metrics, bounds: bounds)
+    }
+
+    private static func avoiding(
+        _ physicalNotch: CGRect,
+        placement: NotchClosedPlacement,
+        edge: NotchEdge?,
+        metrics: NotchSurfaceMetrics,
+        bounds: CGRect
+    ) -> NotchClosedPlacement {
+        var result = placement
+        // A pill on the left or right edge keeps its edge, so it can only go below the hardware notch.
+        if edge?.isVertical != true {
+            let frame = placement.frame
+            let candidates = [physicalNotch.minX - frame.width, physicalNotch.maxX]
+                .filter { $0 >= bounds.minX && $0 + frame.width <= bounds.maxX }
+            if let x = candidates.min(by: { abs($0 - frame.minX) < abs($1 - frame.minX) }) {
+                result.frame.origin.x = x
+                return result
+            }
+            // Below the hardware notch the pill no longer touches the top edge.
+            if placement.silhouette == .notch(.top) {
+                let size = metrics.islandSize
+                result.silhouette = .island
+                result.frame = CGRect(x: frame.midX - size.width / 2, y: frame.minY, width: size.width, height: size.height)
+            }
+        }
+        result.frame.origin.y = physicalNotch.maxY
+        result.frame = clamp(result.frame, to: bounds)
+        return result
+    }
+
+    private static func body(center: CGPoint, metrics: NotchSurfaceMetrics) -> CGRect {
+        CGRect(
+            x: center.x - metrics.islandSize.width / 2,
+            y: center.y - metrics.islandSize.height / 2,
+            width: metrics.islandSize.width,
+            height: metrics.islandSize.height
+        )
+    }
+
+    // MARK: Dragging
+
+    /// - Parameters:
+    ///   - center: where the pill's center would be without any snapping, from the pointer and grab point.
+    ///   - origin: the placement at the origin, including the shape shown there.
+    static func dragUpdate(
+        center: CGPoint,
+        previous: NotchDragAnchor,
+        mode: NotchDisplayMode,
+        metrics: NotchSurfaceMetrics,
+        area: NotchDisplayArea,
+        origin: NotchClosedPlacement
+    ) -> NotchDragUpdate {
+        let offset = CGSize(width: abs(center.x - origin.frame.midX), height: abs(center.y - origin.frame.midY))
+        let originLimit = previous == .origin ? originReleaseDistance : originAttachDistance
+        if offset.width <= originLimit.width, offset.height <= originLimit.height {
+            return NotchDragUpdate(placement: origin, anchor: .origin)
+        }
+
+        let bounds = area.bounds
+        // The body keeps one size whatever the outline is, so a change of shape cannot undo the snap.
+        let body = body(center: center, metrics: metrics)
+        let edge: NotchEdge?
+        if mode == .island {
+            // No magnet, but remember the edge the pill was pushed against.
+            edge = nearestEdge(to: body, in: bounds, within: 0)
+        } else if case .edge(let current) = previous,
+                  distance(from: body, to: current, in: bounds) <= edgeReleaseDistance
+        {
+            edge = current
+        } else {
+            edge = nearestEdge(to: body, in: bounds, within: edgeAttachDistance)
+        }
+
+        let silhouette = NotchSilhouette.resolve(isAtOrigin: false, attachedEdge: edge, mode: mode)
+        return NotchDragUpdate(
+            placement: NotchClosedPlacement(
+                frame: frame(center: center, size: metrics.outerSize(for: silhouette), edge: edge, in: bounds),
+                silhouette: silhouette
+            ),
+            anchor: edge.map(NotchDragAnchor.edge) ?? .free
+        )
+    }
+
+    /// The record to store when the pill is released, or `nil` to return it to the origin.
+    static func releaseRecord(
+        _ update: NotchDragUpdate,
+        mode: NotchDisplayMode,
+        area: NotchDisplayArea,
+        physicalNotch: CGRect?
+    ) -> NotchPlacementRecord? {
+        let frame = update.placement.frame
+        if update.anchor == .origin { return nil }
+        if let physicalNotch, overlaps(frame, physicalNotch) { return nil }
+        var edge: NotchEdge?
+        if case .edge(let current) = update.anchor { edge = current }
+        if edge == nil, mode == .notch { edge = nearestEdge(to: frame, in: area.bounds) }
+        return NotchPlacementRecord(frame: frame, attachedEdge: edge, displaySize: area.size)
+    }
+
+    // MARK: Opening
+
+    /// Places the open card for a pill that is not at the origin.
+    static func expansion(
+        from closed: NotchClosedPlacement,
+        closedMetrics: NotchSurfaceMetrics,
+        cardMetrics: NotchSurfaceMetrics,
+        area: NotchDisplayArea,
+        physicalNotch: CGRect?
+    ) -> NotchExpansion {
+        let bounds = area.bounds
+        let placed = expansion(
+            silhouette: closed.silhouette,
+            pill: closed.frame.insetBy(dx: 0, dy: closedMetrics.verticalEar(for: closed.silhouette)),
+            cardMetrics: cardMetrics,
+            bounds: bounds
+        )
+        guard let physicalNotch, overlaps(placed.cardFrame.union(placed.accessoryFrame), physicalNotch) else {
+            return placed
+        }
+        // The card drops below the hardware notch and, having left the edge, becomes a rounded card.
+        let size = cardMetrics.islandSize
+        let below = CGRect(x: bounds.minX, y: physicalNotch.maxY, width: bounds.width, height: bounds.maxY - physicalNotch.maxY)
+        let total = CGRect(
+            x: closed.frame.midX - size.width / 2, y: below.minY,
+            width: size.width, height: size.height + accessoryHeight
+        )
+        let fitted = clamp(total, to: below)
+        return expansion(cardBody: CGRect(origin: fitted.origin, size: size), silhouette: .island, growth: .down, ear: 0)
+    }
+
+    private static func expansion(
+        silhouette: NotchSilhouette,
+        pill: CGRect,
+        cardMetrics: NotchSurfaceMetrics,
+        bounds: CGRect
+    ) -> NotchExpansion {
+        let size = cardMetrics.outerSize(for: silhouette)
+        let ear = cardMetrics.verticalEar(for: silhouette)
+        let bodyHeight = size.height - 2 * ear
+        // On the side the card grows towards, the lyric strip and the ear share the same rows.
+        let needed = bodyHeight + max(ear, accessoryHeight)
+
+        let growth: NotchExpansion.Growth
+        switch silhouette.edge {
+        case .top:
+            growth = .down
+        case .bottom:
+            growth = .up
+        case .left, .right, nil:
+            let fitsDown = bounds.maxY - pill.minY >= needed
+            let fitsUp = pill.maxY - bounds.minY >= needed
+            growth = fitsDown || !fitsUp ? .down : .up
+        }
+
+        let bodyTop = growth == .down ? pill.minY : pill.maxY - bodyHeight
+        let above = growth == .up ? max(ear, accessoryHeight) : ear
+        let below = growth == .down ? max(ear, accessoryHeight) : ear
+        let total = clamp(
+            CGRect(
+                x: pill.midX - size.width / 2, y: bodyTop - above,
+                width: size.width, height: above + bodyHeight + below
+            ),
+            to: bounds
+        )
+        var body = CGRect(x: total.minX, y: total.minY + above, width: size.width, height: bodyHeight)
+        switch silhouette.edge {
+        case .top: body.origin.y = bounds.minY
+        case .bottom: body.origin.y = bounds.maxY - bodyHeight
+        case .left: body.origin.x = bounds.minX
+        case .right: body.origin.x = bounds.maxX - size.width
+        case nil: break
+        }
+        return expansion(cardBody: body, silhouette: silhouette, growth: growth, ear: ear)
+    }
+
+    private static func expansion(
+        cardBody body: CGRect,
+        silhouette: NotchSilhouette,
+        growth: NotchExpansion.Growth,
+        ear: CGFloat
+    ) -> NotchExpansion {
+        NotchExpansion(
+            cardFrame: body.insetBy(dx: 0, dy: -ear),
+            silhouette: silhouette,
+            growth: growth,
+            accessoryFrame: CGRect(
+                x: body.minX + accessoryHorizontalInset,
+                y: growth == .down ? body.maxY : body.minY - accessoryHeight,
+                width: max(0, body.width - 2 * accessoryHorizontalInset),
+                height: accessoryHeight
+            )
+        )
+    }
+
+    // MARK: Pointer and window regions
+
+    /// The pointer counts as inside over the pill, the card and any gap between them.
+    static func isInsideHoverRegion(_ point: CGPoint, pill: CGRect, card: CGRect) -> Bool {
+        if pill.contains(point) || card.contains(point) { return true }
+        let minX = max(pill.minX, card.minX), maxX = min(pill.maxX, card.maxX)
+        let top = min(pill.maxY, card.maxY), bottom = max(pill.minY, card.minY)
+        return point.x >= minX && point.x <= maxX && point.y >= top && point.y <= bottom
+    }
+
+    /// Where a file drag opens the notch. At the origin this is the area of the open card.
+    static func dropRegion(pill: CGRect?, displaySize: CGSize, openSize: CGSize) -> CGRect {
+        guard let pill else { return originFrame(displaySize: displaySize, surfaceSize: openSize) }
+        return pill.insetBy(dx: -dropRegionPadding, dy: -dropRegionPadding)
+            .intersection(CGRect(origin: .zero, size: displaySize))
+    }
+
+    /// One window frame for the closed and open states, so the window stays still while the card opens.
+    static func windowFrame(
+        pill: CGRect,
+        expansion: NotchExpansion,
+        margin: CGSize,
+        displaySize: CGSize
+    ) -> CGRect {
+        pill.union(expansion.cardFrame).union(expansion.accessoryFrame)
+            .insetBy(dx: -margin.width, dy: -margin.height)
+            .intersection(CGRect(origin: .zero, size: displaySize))
+    }
+
+    /// While dragging the window follows the pill and may leave the display. The pill stays centered in
+    /// it, so the largest part of the window is always on the pill's own display.
+    static func dragWindowFrame(pill: CGRect, windowSize: CGSize) -> CGRect {
+        CGRect(
+            x: pill.midX - windowSize.width / 2, y: pill.midY - windowSize.height / 2,
+            width: windowSize.width, height: windowSize.height
+        )
+    }
+
+    // MARK: Outline orientation
+
+    /// The size to lay out a "flat side up" outline in before `edgeTransform` moves it to `edge`.
+    static func canonicalSize(for size: CGSize, edge: NotchEdge) -> CGSize {
+        edge.isVertical ? CGSize(width: size.height, height: size.width) : size
+    }
+
+    /// Maps an outline drawn with its flat side up, in a rect of `canonicalSize` at zero, into `rect`.
+    static func edgeTransform(for edge: NotchEdge, in rect: CGRect) -> CGAffineTransform {
+        switch edge {
+        case .top: return CGAffineTransform(translationX: rect.minX, y: rect.minY)
+        case .bottom: return CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: rect.minX, ty: rect.maxY)
+        case .left: return CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: rect.minX, ty: rect.minY)
+        case .right: return CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: rect.maxX, ty: rect.minY)
+        }
+    }
+}
