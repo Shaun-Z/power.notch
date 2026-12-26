@@ -358,6 +358,8 @@ private struct NotchSurfaceLayout: Layout {
     let openSize: CGSize
     let fallbackClosedSize: CGSize
     let closedWidthOverride: CGFloat?
+    /// The point of the surface that stays in place while it changes size.
+    let contentAnchor: UnitPoint
 
     struct Cache {
         var closedSize: CGSize
@@ -388,7 +390,14 @@ private struct NotchSurfaceLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         for content in subviews {
-            content.place(at: CGPoint(x: bounds.midX, y: bounds.minY), anchor: .top, proposal: ProposedViewSize(bounds.size))
+            content.place(
+                at: CGPoint(
+                    x: bounds.minX + bounds.width * contentAnchor.x,
+                    y: bounds.minY + bounds.height * contentAnchor.y
+                ),
+                anchor: contentAnchor,
+                proposal: ProposedViewSize(bounds.size)
+            )
         }
     }
 }
@@ -403,6 +412,7 @@ struct NotchCardSurface: AnimatableModifier {
     var openWidth: CGFloat
     let useAnimatedClosedWidth: Bool
     let isOpen: Bool
+    var contentAnchor: UnitPoint = .top
     let openHeight: CGFloat
     let fallbackClosedSize: CGSize
     let useLiquidGlass: Bool
@@ -448,7 +458,8 @@ struct NotchCardSurface: AnimatableModifier {
                 isOpen: isOpen,
                 openSize: CGSize(width: openWidth, height: openHeight),
                 fallbackClosedSize: fallbackClosedSize,
-                closedWidthOverride: useAnimatedClosedWidth ? closedWidth : nil
+                closedWidthOverride: useAnimatedClosedWidth ? closedWidth : nil,
+                contentAnchor: contentAnchor
             ) {
                 inner
             }

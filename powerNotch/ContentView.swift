@@ -479,6 +479,42 @@ struct ContentView: View {
         return Alignment(horizontal: horizontal, vertical: growsUp ? .bottom : .top)
     }
 
+    private var surfaceAnchor: UnitPoint {
+        let x: CGFloat
+        switch vm.windowLayout?.horizontalPin {
+        case .left: x = 0
+        case .right: x = 1
+        default: x = 0.5
+        }
+        return UnitPoint(x: x, y: growsUp ? 1 : 0)
+    }
+
+    /// The surface's fixed point within the window, for scaling it during a gesture.
+    private var gestureScaleAnchor: UnitPoint {
+        guard let layout = vm.windowLayout else { return .top }
+        let pin = layout.surfacePin(isOpen: vm.notchState == .open)
+        return UnitPoint(
+            x: (pin.x - layout.windowFrame.minX) / layout.windowFrame.width,
+            y: (pin.y - layout.windowFrame.minY) / layout.windowFrame.height
+        )
+    }
+
+    /// The 640pt wide card body in the window, without the outline's ears.
+    private var openCardFrame: CGRect {
+        guard let layout = vm.windowLayout else {
+            return CGRect(
+                x: (windowSize.width - openNotchSize.width) / 2, y: dynamicIslandTopPadding,
+                width: openNotchSize.width, height: openNotchSize.height
+            )
+        }
+        let card = layout.open.cardFrame
+        return CGRect(
+            x: card.midX - openNotchSize.width / 2 - layout.windowFrame.minX,
+            y: card.midY - openNotchSize.height / 2 - layout.windowFrame.minY,
+            width: openNotchSize.width, height: openNotchSize.height
+        )
+    }
+
     /// The sizes a moved notch is placed with. Overlays size themselves, so theirs is an upper estimate.
     private var placementMetrics: NotchLayoutMetrics {
         var width = closedAnimatedWidth
@@ -654,6 +690,7 @@ struct ContentView: View {
                         openWidth: openOuterWidth,
                         useAnimatedClosedWidth: !isShowingSpecialClosedOverlay,
                         isOpen: vm.notchState == .open,
+                        contentAnchor: surfaceAnchor,
                         openHeight: openNotchSize.height,
                         fallbackClosedSize: CGSize(
                             width: closedAnimatedWidth,
@@ -836,7 +873,10 @@ struct ContentView: View {
                     isLiquidGlass: liquidGlassNotch,
                     gestureProgress: gestureProgress,
                     isClosedInlineInNotch: !hasPhysicalNotch,
-                    topOffset: dynamicIslandTopPadding
+                    topOffset: dynamicIslandTopPadding,
+                    movedOpenStrip: vm.windowLayout.map {
+                        $0.open.accessoryFrame.offsetBy(dx: -$0.windowFrame.minX, dy: -$0.windowFrame.minY)
+                    }
                 )
             }
             .allowsHitTesting(false)
@@ -847,8 +887,8 @@ struct ContentView: View {
                     anchors: anchors,
                     proxy: proxy,
                     settledContentFrame: CGRect(
-                        x: (windowSize.width - openNotchSize.width) / 2 + openConcentricInset,
-                        y: dynamicIslandTopPadding + openConcentricInset + NotchHeaderMetrics.controlHeight + 8,
+                        x: openCardFrame.minX + openConcentricInset,
+                        y: openCardFrame.minY + openConcentricInset + NotchHeaderMetrics.controlHeight + 8,
                         width: openNotchSize.width - openConcentricInset * 2,
                         height: openNotchSize.height - openConcentricInset * 2 - NotchHeaderMetrics.controlHeight - 8
                     ),
@@ -862,7 +902,11 @@ struct ContentView: View {
                     eligibility: $aiUsageFlightEligibility
                 )
             }
-            .frame(width: windowSize.width, height: windowSize.height, alignment: .top)
+            .frame(
+                width: vm.windowLayout?.windowFrame.width ?? windowSize.width,
+                height: vm.windowLayout?.windowFrame.height ?? windowSize.height,
+                alignment: .top
+            )
             .allowsHitTesting(false)
         }
         .offset(y: dynamicIslandNegativeYOffset)
@@ -872,7 +916,7 @@ struct ContentView: View {
         .scaleEffect(
             x: gestureScale,
             y: gestureScale,
-            anchor: .top
+            anchor: gestureScaleAnchor
         )
         .animation(.smooth, value: gestureProgress)
         .overlay {
@@ -971,6 +1015,7 @@ struct ContentView: View {
                     .padding(.top, 40)
                     Spacer()
                 } else {
+                    if growsUp { closedSneakPeekDetail() }
                     if coordinator.expandingView.type == .battery && coordinator.expandingView.show
                         && vm.notchState == .closed && Defaults[.showPowerStatusNotifications]
                     {
@@ -1022,46 +1067,7 @@ struct ContentView: View {
                            Rectangle().fill(.clear).frame(width: closedIdleInnerWidth, height: closedRowHeight)
                        }
 
-                      if coordinator.sneakPeek.show {
-                          if (coordinator.sneakPeek.type != .music) && (coordinator.sneakPeek.type != .battery) && !Defaults[.inlineHUD] && vm.notchState == .closed {
-                              SystemEventIndicatorModifier(
-                                  eventType: $coordinator.sneakPeek.type,
-                                  value: $coordinator.sneakPeek.value,
-                                  icon: $coordinator.sneakPeek.icon,
-                                  sendEventBack: { newVal in
-                                      switch coordinator.sneakPeek.type {
-                                      case .volume:
-                                          VolumeManager.shared.setAbsolute(Float32(newVal))
-                                      case .brightness:
-                                          BrightnessManager.shared.setAbsolute(value: Float32(newVal))
-                                      default:
-                                          break
-                                      }
-                                  }
-                              )
-                              .padding(.bottom, 10)
-                              .padding(.horizontal, 4)
-                          }
-                          // Old sneak peek music
-                          else if coordinator.sneakPeek.type == .music {
-                              if vm.notchState == .closed && !vm.hideOnClosed && Defaults[.sneakPeekStyles] == .standard {
-                                  HStack(alignment: .center) {
-                                      Image(systemName: "music.note")
-                                      GeometryReader { geo in
-                                          MarqueeText(
-                                              .constant(musicManager.songTitle + " - " + musicManager.artistName),
-                                              textColor: notchInk.secondary(0.65),
-                                              minDuration: 1,
-                                              frameWidth: geo.size.width
-                                          )
-                                      }
-                                  }
-                                  .foregroundStyle(notchInk.secondary(0.65))
-                                  .padding(.horizontal, 4)
-                                  .padding(.bottom, 10)
-                              }
-                          }
-                      }
+                      if !growsUp { closedSneakPeekDetail() }
                   }
               }
               .conditionalModifier((coordinator.sneakPeek.show && (coordinator.sneakPeek.type == .music) && vm.notchState == .closed && !vm.hideOnClosed && Defaults[.sneakPeekStyles] == .standard) || (coordinator.sneakPeek.show && (coordinator.sneakPeek.type != .music) && (vm.notchState == .closed))) { view in
@@ -1088,6 +1094,51 @@ struct ContentView: View {
             }
         }
         .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], delegate: GeneralDropTargetDelegate(isTargeted: $vm.generalDropTargeting))
+    }
+
+    /// The standard HUD and sneak peek, on the side of the closed row that content grows towards.
+    @ViewBuilder
+    private func closedSneakPeekDetail() -> some View {
+        if coordinator.sneakPeek.show {
+            if (coordinator.sneakPeek.type != .music) && (coordinator.sneakPeek.type != .battery) && !Defaults[.inlineHUD] && vm.notchState == .closed {
+                SystemEventIndicatorModifier(
+                    eventType: $coordinator.sneakPeek.type,
+                    value: $coordinator.sneakPeek.value,
+                    icon: $coordinator.sneakPeek.icon,
+                    sendEventBack: { newVal in
+                        switch coordinator.sneakPeek.type {
+                        case .volume:
+                            VolumeManager.shared.setAbsolute(Float32(newVal))
+                        case .brightness:
+                            BrightnessManager.shared.setAbsolute(value: Float32(newVal))
+                        default:
+                            break
+                        }
+                    }
+                )
+                .padding(growsUp ? .top : .bottom, 10)
+                .padding(.horizontal, 4)
+            }
+            // Old sneak peek music
+            else if coordinator.sneakPeek.type == .music {
+                if vm.notchState == .closed && !vm.hideOnClosed && Defaults[.sneakPeekStyles] == .standard {
+                    HStack(alignment: .center) {
+                        Image(systemName: "music.note")
+                        GeometryReader { geo in
+                            MarqueeText(
+                                .constant(musicManager.songTitle + " - " + musicManager.artistName),
+                                textColor: notchInk.secondary(0.65),
+                                minDuration: 1,
+                                frameWidth: geo.size.width
+                            )
+                        }
+                    }
+                    .foregroundStyle(notchInk.secondary(0.65))
+                    .padding(.horizontal, 4)
+                    .padding(growsUp ? .top : .bottom, 10)
+                }
+            }
+        }
     }
 
     @ViewBuilder

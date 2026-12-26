@@ -85,6 +85,8 @@ struct NotchUnifiedLyricOverlay: View {
     let gestureProgress: CGFloat
     var isClosedInlineInNotch: Bool = false
     var topOffset: CGFloat = 0
+    /// The lyric strip next to the open card of a notch that is not at the origin.
+    var movedOpenStrip: CGRect? = nil
 
     @State private var displayedLine = ""
     @State private var settledClosedRect: CGRect = .zero
@@ -130,6 +132,7 @@ struct NotchUnifiedLyricOverlay: View {
     }
 
     private var openBottomEdgeRect: CGRect {
+        if let movedOpenStrip { return movedOpenStrip }
         let width = max(120, openNotchSize.width - 112)
         let height: CGFloat = 20
         return CGRect(
