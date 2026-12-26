@@ -138,6 +138,15 @@ private let origin = NotchClosedPlacement(
     frame: Geometry.originFrame(displaySize: large, surfaceSize: pill.notchSize), silhouette: .notch(.top)
 )
 
+@Test func aDockThickerThanAnyIsNotBelieved() {
+    func isPanel(_ thickness: CGFloat) -> Bool {
+        if case .panel = state(41, 970 - thickness, 1325, thickness, 2) { return true }
+        return false
+    }
+    #expect(isPanel(152) && isPanel(200))
+    #expect(state(41, 970 - 201, 1325, 201, 2) == .unknown)
+}
+
 @Test func theDockIsComparedWithTheVisibleFrame() {
     let shown = CGRect(x: 0, y: 30, width: 1408, height: 970 - 30 - 78)
     let hidden = CGRect(x: 0, y: 30, width: 1408, height: 940)

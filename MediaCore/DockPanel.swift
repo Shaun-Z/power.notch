@@ -53,6 +53,8 @@ struct DockPanel: Equatable, Sendable {
     private static let border: CGFloat = 1
     private static let cornerRatio: CGFloat = 0.3
     private static let tolerance: CGFloat = 1
+    /// More than the Dock takes up with its largest icons.
+    private static let maximumThickness: CGFloat = 200
 
     var edge: NotchEdge
     /// How much of the display the Dock takes up, gap included. Its inner edge is the line to rest on.
@@ -94,7 +96,8 @@ struct DockPanel: Equatable, Sendable {
         else { return .unknown }
         // A hidden Dock keeps its length and has no thickness.
         if thickness == 0 { return .absent }
-        guard thickness >= NotchDisplayArea.minimumDockThickness, thickness < limit / 2 else { return .unknown }
+        guard thickness >= NotchDisplayArea.minimumDockThickness, thickness <= maximumThickness, thickness < limit / 2
+        else { return .unknown }
 
         let visibleThickness = thickness - outerGap - border
         let frame: CGRect
