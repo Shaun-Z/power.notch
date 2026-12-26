@@ -1064,6 +1064,10 @@ struct NotchLiquidGlassRim: View {
     private var musicLightMask: some View {
         if dockFade > 0 {
             NotchEarTipFade(edge: edge, amount: dockFade).padding(edge.flatSideInsets(dockTuck))
+        } else if topEdgePresence < 0.999 {
+            // Not quite even on purpose. Comparisons on macOS 27.3 suggest that SwiftUI leaves out an even white
+            // mask. The light is then added to the glass directly instead of as one group, and gets brighter.
+            LinearGradient(colors: [.white, .white.opacity(0.998)], startPoint: .top, endPoint: .bottom)
         } else {
             Color.white
         }
@@ -1438,7 +1442,7 @@ struct NotchLiquidGlassRim: View {
     ) -> some View {
         SpectrumLightField(
             palette: palette, isCaustic: isCausticPass, isPlaying: showFluidMusicRim,
-            topPresence: outwardMusicGlow ? 0 : 1, bleed: canvasBleed
+            topPresence: edge == .top ? topEdgePresence : 1, bleed: canvasBleed
         )
     }
 
