@@ -20,6 +20,7 @@ final class NotchMoveController {
     private var press: NotchPointerDrag?
     private var monitors: [Any] = []
     private var hideObserver: AnyCancellable?
+    /// As large as a display, so there is only one for the whole app.
     private var guideWindow: NSWindow?
     private let escapeKey = EscapeHotKey()
     private var didSetCursor = false
@@ -59,11 +60,7 @@ final class NotchMoveController {
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
         hideObserver = nil
-        if let guideWindow {
-            NotchSpaceManager.shared.notchSpace.windows.remove(guideWindow)
-            guideWindow.close()
-        }
-        guideWindow = nil
+        hideGuide()
         if didSetCursor { NSCursor.arrow.set() }
         didSetCursor = false
 
@@ -168,18 +165,8 @@ final class NotchMoveController {
     // MARK: - Guide
 
     private func showGuide(for viewModel: BoringViewModel, on screen: NSScreen, canCancelWithEscape: Bool) {
-        let window = NSPanel(
-            contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
-        )
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = false
-        window.isReleasedWhenClosed = false
-        window.ignoresMouseEvents = true
-        window.animationBehavior = .none
-        // Below the notch window, so that a HUD covers the hint.
-        window.level = .mainMenu + 2
-        window.collectionBehavior = [.fullScreenAuxiliary, .stationary, .canJoinAllSpaces, .ignoresCycle]
+        let window = guideWindow ?? makeGuideWindow()
+        guideWindow = window
         window.sharingType = Defaults[.hideFromScreenRecording] ? .none : .readOnly
         window.contentView = NSHostingView(rootView: NotchMoveGuideView(
             vm: viewModel,
@@ -192,7 +179,29 @@ final class NotchMoveController {
         window.setFrame(screen.frame, display: false)
         window.orderFrontRegardless()
         NotchSpaceManager.shared.notchSpace.windows.insert(window)
-        guideWindow = window
+    }
+
+    private func hideGuide() {
+        guard let guideWindow else { return }
+        NotchSpaceManager.shared.notchSpace.windows.remove(guideWindow)
+        guideWindow.orderOut(nil)
+        guideWindow.contentView = nil
+    }
+
+    private func makeGuideWindow() -> NSWindow {
+        let window = NSPanel(
+            contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
+        )
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.isReleasedWhenClosed = false
+        window.ignoresMouseEvents = true
+        window.animationBehavior = .none
+        // Below the notch window, so that a HUD covers the hint.
+        window.level = .mainMenu + 2
+        window.collectionBehavior = [.fullScreenAuxiliary, .stationary, .canJoinAllSpaces, .ignoresCycle]
+        return window
     }
 }
 
