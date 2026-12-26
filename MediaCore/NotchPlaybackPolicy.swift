@@ -6,10 +6,11 @@ enum NotchPlaybackPolicy {
     static let rimFrameInterval: TimeInterval = 1.0 / 18.0
     static let sliderFrameInterval: TimeInterval = 1
 
+    /// - Parameter isOn: playback for the lyrics and the slider, the Edge Light setting for the rim.
     static func frameInterval(
-        isPlaying: Bool, isVisible: Bool, isScreenLocked: Bool, notchOpen: Bool, feature: Feature
+        isOn: Bool, isVisible: Bool, isScreenLocked: Bool, notchOpen: Bool, feature: Feature
     ) -> TimeInterval? {
-        guard isPlaying, isVisible, !isScreenLocked else { return nil }
+        guard isOn, isVisible, !isScreenLocked else { return nil }
         switch feature {
         case .rim: return rimFrameInterval
         case .lyrics: return 0.1

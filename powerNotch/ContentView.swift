@@ -62,6 +62,8 @@ struct ContentView: View {
 
     @Default(.hideNowPlayingDuplicatesInNotch) var hideNowPlayingDuplicatesInNotch
 
+    @Default(.showEdgeLight) var showEdgeLight
+
     @Default(.mediaColorStyle) var mediaColorStyle
 
     @Default(.customMediaColorData) var customMediaColorData
@@ -604,10 +606,6 @@ struct ContentView: View {
         vm.notchState == .closed && closedNowPlaying.showsAIUsageSummaryInCenter
     }
 
-    private var shouldShowFluidMusicRim: Bool {
-        closedNowPlaying.showsFluidMusicRim
-    }
-
     private var resolvedFluidMusicRimColor: NSColor {
         switch mediaColorStyle {
         case .systemDefault:
@@ -700,7 +698,7 @@ struct ContentView: View {
         let playbackSurfaceVisible = isNotchVisible && (vm.notchState == .open || !vm.hideOnClosed) && !displaysAreAsleep
         let playbackEffectsVisible = playbackSurfaceVisible && !coordinator.isScreenLocked
         let showFluidRim = NotchPlaybackPolicy.frameInterval(
-            isPlaying: shouldShowFluidMusicRim, isVisible: playbackSurfaceVisible,
+            isOn: showEdgeLight, isVisible: playbackSurfaceVisible,
             isScreenLocked: coordinator.isScreenLocked, notchOpen: vm.notchState == .open, feature: .rim
         ) != nil
         let showBaseGlassRim = liquidGlassNotch && isNotchVisible && !showFluidRim

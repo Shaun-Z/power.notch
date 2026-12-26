@@ -200,7 +200,7 @@ struct MusicControlsView: View {
 
     private var musicSlider: some View {
         let interval = NotchPlaybackPolicy.frameInterval(
-            isPlaying: musicManager.isPlaying && musicManager.playbackRate > 0,
+            isOn: musicManager.isPlaying && musicManager.playbackRate > 0,
             isVisible: playbackEffectsVisible, isScreenLocked: false,
             notchOpen: vm.notchState == .open, feature: .slider
         )

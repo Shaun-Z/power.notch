@@ -4,8 +4,9 @@ import Testing
 
 // TASK-021 — pure policy seam for the notch's per-frame work.
 //
-// `NotchPlaybackPolicy.frameInterval(isPlaying:isVisible:isScreenLocked:notchOpen:feature:) -> TimeInterval?`
+// `NotchPlaybackPolicy.frameInterval(isOn:isVisible:isScreenLocked:notchOpen:feature:) -> TimeInterval?`
 // where `nil` means paused. Three features: `.rim` (samples the compositor keyframes), `.lyrics`, `.slider`.
+// `isOn` is playback for the lyrics and the slider, and the Edge Light setting for the rim.
 //
 // The matrix is derived from Anchor's spec, not from the implementation: nothing may animate unless it is playing,
 // visible and unlocked; the slider additionally requires the notch to be open; and no feature may request a frame
@@ -22,7 +23,7 @@ private func interval(
     feature: NotchPlaybackPolicy.Feature
 ) -> TimeInterval? {
     NotchPlaybackPolicy.frameInterval(
-        isPlaying: playing, isVisible: visible, isScreenLocked: locked, notchOpen: open, feature: feature
+        isOn: playing, isVisible: visible, isScreenLocked: locked, notchOpen: open, feature: feature
     )
 }
 

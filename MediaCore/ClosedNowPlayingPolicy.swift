@@ -178,7 +178,6 @@ enum ClosedNowPlayingPolicy {
         var hasActiveLyrics: Bool
         var lyrics: LyricsPlacement
         var showsAIUsageSummaryInCenter: Bool
-        var showsFluidMusicRim: Bool
 
         /// Album art in the left wing.
         var showsArtwork: Bool { row == .music }
@@ -241,7 +240,6 @@ enum ClosedNowPlayingPolicy {
             hasActiveLyrics: hasActiveLyrics,
             lyrics: lyrics,
             showsAIUsageSummaryInCenter: showsAIUsageSummaryInCenter,
-            showsFluidMusicRim: input.aiUsageEnabled && input.musicLiveActivityEnabled && input.isPlaying,
             showsVisualizer: row == .music && !input.aiUsageEnabled
         )
     }

@@ -1518,6 +1518,16 @@ struct Appearance: View {
             }
 
             Section {
+                Defaults.Toggle(key: .showEdgeLight) {
+                    Text("Show edge light")
+                }
+            } header: {
+                Text("Edge Light")
+            } footer: {
+                Text("A moving light along the edge of the notch and Dynamic Island. It stays on even when nothing is playing, and uses the Media color below.")
+            }
+
+            Section {
                 Picker(
                     "Media color",
                     selection: Binding(

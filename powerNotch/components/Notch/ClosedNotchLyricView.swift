@@ -392,7 +392,7 @@ struct NotchUnifiedLyricOverlay: View {
         }
         .task(id: [isVisible, isInlineOpen]) {
             guard let interval = NotchPlaybackPolicy.frameInterval(
-                isPlaying: musicManager.isPlaying, isVisible: isVisible, isScreenLocked: false,
+                isOn: musicManager.isPlaying, isVisible: isVisible, isScreenLocked: false,
                 notchOpen: isOpen, feature: .lyrics
             ) else { return }
             // Poll playback without invalidating SwiftUI on ticks where the text is unchanged.

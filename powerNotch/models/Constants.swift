@@ -390,6 +390,7 @@ extension Defaults.Keys {
     )
     static let liquidGlassOpacity = Key<Double>("liquidGlassOpacity", default: 0.95)
     static let customGlassColorData = Key<Data?>("customGlassColorData", default: nil)
+    static let showEdgeLight = Key<Bool>("showEdgeLight", default: true)
     // Shapes stored by earlier versions. Never written, only read by `DisplayNotchSettings.mode`.
     static let dynamicIslandShape = Key<Bool?>("dynamicIslandShape", default: nil)
     static let displayDynamicIslandShape = Key<[String: Bool]>("displayDynamicIslandShape", default: [:])

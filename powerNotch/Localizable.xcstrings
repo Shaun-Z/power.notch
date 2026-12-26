@@ -1329,6 +1329,9 @@
     "+%lld" : {
 
     },
+    "A moving light along the edge of the notch and Dynamic Island. It stays on even when nothing is playing, and uses the Media color below." : {
+
+    },
     "About" : {
       "localizations" : {
         "ar" : {
@@ -7982,6 +7985,9 @@
           }
         }
       }
+    },
+    "Edge Light" : {
+
     },
     "Edit layout" : {
       "localizations" : {
@@ -19213,6 +19219,9 @@
       }
     },
     "Show developer options" : {
+
+    },
+    "Show edge light" : {
 
     },
     "Show HUD in open notch" : {

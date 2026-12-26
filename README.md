@@ -97,6 +97,7 @@ Say hello to **powerNotch** — it turns your Mac's notch, or a Dynamic Island o
 - **Gestures** — Swipe down on the notch with two fingers to open it and up to close it, at an adjustable sensitivity (beta).
 - **Move It Anywhere** — Right-click the notch or Dynamic Island, choose **Move** and drag it to any place on its display. Each display remembers its own position; **Return to Original Position** brings it back to the top center.
 - **Liquid Glass & Dynamic Island** — Per-display Auto/Dynamic Island/Notch shapes; Auto is a notch at a screen edge and a Dynamic Island anywhere else, Follow system/Light/Dark/Custom glass colors, and an app-specific opacity control. Native Liquid Glass requires macOS 26 or later; earlier versions use a blur material fallback.
+- **Edge Light** — A moving light along the edge of the notch and Dynamic Island, in your Media color. It stays on even when nothing is playing, and one switch turns it off.
 - **Physical Notch Blending** — A black collapsed surface and soft shading blend the expanded glass card into your Mac's physical notch.
 - **AI Usage & Desktop Widgets** — Limits, balances and usage trends for OpenAI Codex, Claude Code, Antigravity, GitHub Copilot, Cursor, OpenCode, Xiaomi MiMo, OpenRouter, DeepSeek, z.ai/GLM, and Kimi/Moonshot, in the notch and in desktop widgets, including trends pulled from your other machines over SSH. Optional and off in the notch by default; see [AI Usage](#ai-usage).
 - **Developer Options** — Unlock animation speed controls and per-display Dynamic Island position and height adjustments by clicking the version number five times in About.
@@ -157,6 +158,7 @@ These defaults apply to a fresh configuration; existing saved preferences are pr
 | Use Liquid Glass | On |
 | Color | Follow system |
 | Opacity | 95% |
+| Show edge light | On |
 | Media color | Match album art |
 | Mirror | Off |
 | Battery indicator, power status notifications, battery percentage, power status icons | All off |
@@ -183,6 +185,10 @@ Open **Settings → Appearance → Liquid Glass**:
 3. **Opacity** — Adjust from **0% to 100%**, with **95%** as the default. The slider uses a continuous normalized range without fixed percentage steps. Its value is saved for powerNotch independently of the system glass transparency setting, and does not change other apps. It is disabled while Liquid Glass is off.
 
 Native Liquid Glass requires macOS 26 or later; earlier versions adjust a fallback blur layer. Dark and Custom retain a tint as material intensity changes, so 0% does not mean a completely invisible card. On a display with a physical notch, the collapsed surface stays black. The expanded card uses a compact, static ink blend attached to the top edge; top-edge reflections are suppressed on notched displays.
+
+### Edge light
+
+**Settings → Appearance → Edge Light → Show edge light** turns the moving light along the edge of the notch and Dynamic Island on or off on every display. It does not depend on playback, AI Usage or Liquid Glass, and takes its color from **Media color**.
 
 ### Developer options
 
