@@ -106,6 +106,17 @@ struct DockPanel: Equatable, Sendable {
         return min(middle, start + cornerRadius)...max(middle, end - cornerRadius)
     }
 
+    /// A hidden Dock has no thickness. Its rect is a line on the display's edge, which between two displays
+    /// belongs to either of them.
+    static func isHidden(reported rect: CGRect, orientation: Int32) -> Bool {
+        guard [rect.origin.x, rect.origin.y, rect.size.width, rect.size.height].allSatisfy(\.isFinite) else { return false }
+        switch orientation {
+        case bottom: return rect.size.height == 0 && rect.size.width > 0
+        case left, right: return rect.size.width == 0 && rect.size.height > 0
+        default: return false
+        }
+    }
+
     /// Checks everything the system reported. Wrong numbers are worse than none.
     static func state(reported rect: CGRect, orientation: Int32, displaySize: CGSize) -> DockState {
         let values = [rect.origin.x, rect.origin.y, rect.size.width, rect.size.height]

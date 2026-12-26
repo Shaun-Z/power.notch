@@ -120,9 +120,9 @@ final class DockObserver: NSObject {
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: 3 * room, alignment: 16)
         defer { buffer.deallocate() }
         buffer.initializeMemory(as: UInt8.self, repeating: 0, count: 3 * room)
-        let rect = (buffer + 0).assumingMemoryBound(to: CGRect.self)
-        let reason = (buffer + room).assumingMemoryBound(to: Int32.self)
-        let orientation = (buffer + 2 * room).assumingMemoryBound(to: Int32.self)
+        let rect = buffer.bindMemory(to: CGRect.self, capacity: 1)
+        let reason = (buffer + room).bindMemory(to: Int32.self, capacity: 1)
+        let orientation = (buffer + 2 * room).bindMemory(to: Int32.self, capacity: 1)
         guard getDockRect(connection, rect, reason, orientation) == 0 else { return nil }
         return Report(rect: rect.pointee, orientation: orientation.pointee)
     }
@@ -153,6 +153,7 @@ final class DockObserver: NSObject {
         guard let report,
               let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
         else { return .unknown }
+        if DockPanel.isHidden(reported: report.rect, orientation: report.orientation) { return .absent }
         let display = CGDisplayBounds(CGDirectDisplayID(number.uint32Value))
         // The Dock is on one display only.
         let center = CGPoint(x: report.rect.midX, y: report.rect.midY)
