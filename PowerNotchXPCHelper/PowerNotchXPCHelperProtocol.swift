@@ -33,12 +33,6 @@ import Foundation
         email: String,
         with reply: @escaping (String?) -> Void
     )
-    // First call of the private Dock query on a macOS version it has not been checked on. It may crash the helper.
-    func tryDockQuery(with reply: @escaping ([Double]?) -> Void)
-    #if DEBUG
-    // Makes the next trial "crash", report an "error", or give "silence".
-    func setDockQueryFault(_ fault: String)
-    #endif
 }
 
 /*

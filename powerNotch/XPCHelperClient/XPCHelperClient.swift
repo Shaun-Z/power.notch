@@ -131,47 +131,6 @@ final class XPCHelperClient: NSObject {
         return result
     }
 
-    // MARK: - Dock Query Trial
-
-    /// Uses a connection of its own: the call may take the helper down, and whether it did matters here.
-    nonisolated func tryDockQuery() async -> DockQueryTrial.Answer {
-        let connection = NSXPCConnection(serviceName: serviceName)
-        connection.remoteObjectInterface = NSXPCInterface(with: (any PowerNotchXPCHelperProtocol).self)
-        connection.resume()
-        defer { connection.invalidate() }
-        return await withCheckedContinuation { continuation in
-            let first = FirstAnswer(continuation)
-            let helper = connection.remoteObjectProxyWithErrorHandler { error in
-                let error = error as NSError
-                let wasInterrupted = error.domain == NSCocoaErrorDomain && error.code == NSXPCConnectionInterrupted
-                first.give(wasInterrupted ? .crashed : .none)
-            } as? PowerNotchXPCHelperProtocol
-            guard let helper else { return first.give(.none) }
-            DispatchQueue.global().asyncAfter(deadline: .now() + DockQueryTrial.timeLimit) { first.give(.none) }
-            #if DEBUG
-            if let fault = UserDefaults.standard.string(forKey: "dockQueryFault") { helper.setDockQueryFault(fault) }
-            #endif
-            helper.tryDockQuery { numbers in
-                first.give(.reply(numbers.flatMap(DockQuery.Reply.init(numbers:))))
-            }
-        }
-    }
-
-    /// The reply, an error and the time limit can all arrive. Only the first one counts.
-    private final class FirstAnswer: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<DockQueryTrial.Answer, Never>?
-
-        init(_ continuation: CheckedContinuation<DockQueryTrial.Answer, Never>) { self.continuation = continuation }
-
-        func give(_ answer: DockQueryTrial.Answer) {
-            lock.lock()
-            defer { lock.unlock() }
-            continuation?.resume(returning: answer)
-            continuation = nil
-        }
-    }
-
     // MARK: - Keyboard Brightness
     
     nonisolated func isKeyboardBrightnessAvailable() async -> Bool {

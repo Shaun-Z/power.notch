@@ -163,7 +163,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func removeWindow(forUUID uuid: String) {
         if let viewModel = viewModels[uuid] { NotchMoveController.shared.cancel(for: viewModel) }
-        DockObserver.shared.follow(on: uuid, false)
         if let window = windows.removeValue(forKey: uuid) {
             window.close()
             NotchSpaceManager.shared.notchSpace.windows.remove(window)
@@ -465,7 +464,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func screenConfigurationDidChange() {
-        DockObserver.shared.refresh()
+        DockObserver.shared.read()
         let currentScreens = NSScreen.screens
 
         let screensChanged =

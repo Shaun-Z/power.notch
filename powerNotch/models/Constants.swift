@@ -58,7 +58,6 @@ struct DisplayDynamicIslandTuning: Codable, Equatable, Defaults.Serializable {
 }
 
 extension NotchPlacementRecord: Defaults.Serializable {}
-extension DockQueryTrial: Defaults.Serializable {}
 extension NotchDisplayMode: Defaults.Serializable {}
 
 @MainActor
@@ -343,8 +342,6 @@ extension Defaults.Keys {
     static let defaultNotchMode = Key<NotchDisplayMode?>("defaultNotchMode", default: nil)
     /// Where the user moved the notch, by display UUID. A display without a record shows it at the origin.
     static let displayNotchPlacement = Key<[String: NotchPlacementRecord]>("displayNotchPlacement", default: [:])
-    /// Not a setting: whether the private Dock query works on this build of macOS.
-    static let dockQueryTrial = Key<DockQueryTrial?>("dockQueryTrial", default: nil)
     static let releaseName = Key<String>("releaseName", default: "Thunder⚡️")
     
     // MARK: Behavior

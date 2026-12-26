@@ -186,9 +186,7 @@
 		A18100000000000000000003 /* ClosedNowPlayingPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18100000000000000000004 /* ClosedNowPlayingPolicy.swift */; };
 		A1810000000000000000000A /* NotchMoveController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1810000000000000000000B /* NotchMoveController.swift */; };
 		A18100000000000000000005 /* NotchPlacementGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18100000000000000000006 /* NotchPlacementGeometry.swift */; };
-		A1810000000000000000000C /* DockPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1810000000000000000000D /* DockPanel.swift */; };
-		A18100000000000000000016 /* DockQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18100000000000000000017 /* DockQuery.swift */; };
-		A18100000000000000000018 /* DockQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18100000000000000000017 /* DockQuery.swift */; };
+		A1810000000000000000000C /* DockLayering.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1810000000000000000000D /* DockLayering.swift */; };
 		A1810000000000000000000E /* DockObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1810000000000000000000F /* DockObserver.swift */; };
 		A18100000000000000000014 /* NotchDockLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18100000000000000000015 /* NotchDockLayer.swift */; };
 		A18200000000000000000001 /* SystemNowPlayingCapsuleMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18200000000000000000002 /* SystemNowPlayingCapsuleMonitor.swift */; };
@@ -417,8 +415,7 @@
 		A18100000000000000000004 /* ClosedNowPlayingPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClosedNowPlayingPolicy.swift; sourceTree = "<group>"; };
 		A1810000000000000000000B /* NotchMoveController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchMoveController.swift; sourceTree = "<group>"; };
 		A18100000000000000000006 /* NotchPlacementGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchPlacementGeometry.swift; sourceTree = "<group>"; };
-		A1810000000000000000000D /* DockPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockPanel.swift; sourceTree = "<group>"; };
-		A18100000000000000000017 /* DockQuery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockQuery.swift; sourceTree = "<group>"; };
+		A1810000000000000000000D /* DockLayering.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockLayering.swift; sourceTree = "<group>"; };
 		A1810000000000000000000F /* DockObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockObserver.swift; sourceTree = "<group>"; };
 		A18100000000000000000015 /* NotchDockLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchDockLayer.swift; sourceTree = "<group>"; };
 		A18200000000000000000002 /* SystemNowPlayingCapsuleMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemNowPlayingCapsuleMonitor.swift; sourceTree = "<group>"; };
@@ -962,8 +959,7 @@
 				A18100000000000000000002 /* NotchPlaybackPolicy.swift */,
 				A18100000000000000000004 /* ClosedNowPlayingPolicy.swift */,
 				A18100000000000000000006 /* NotchPlacementGeometry.swift */,
-				A1810000000000000000000D /* DockPanel.swift */,
-				A18100000000000000000017 /* DockQuery.swift */,
+				A1810000000000000000000D /* DockLayering.swift */,
 				A18000000000000000000001 /* NetEaseMusicLibrary.swift */,
 			);
 			path = MediaCore;
@@ -1178,7 +1174,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				A47000000000000000000003 /* SQLiteReadOnlyOpener.swift in Sources */,
-				A18100000000000000000018 /* DockQuery.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1189,8 +1184,7 @@
 				A18100000000000000000001 /* NotchPlaybackPolicy.swift in Sources */,
 				A18100000000000000000003 /* ClosedNowPlayingPolicy.swift in Sources */,
 				A18100000000000000000005 /* NotchPlacementGeometry.swift in Sources */,
-				A1810000000000000000000C /* DockPanel.swift in Sources */,
-				A18100000000000000000016 /* DockQuery.swift in Sources */,
+				A1810000000000000000000C /* DockLayering.swift in Sources */,
 				A1810000000000000000000E /* DockObserver.swift in Sources */,
 				A18100000000000000000014 /* NotchDockLayer.swift in Sources */,
 				A1810000000000000000000A /* NotchMoveController.swift in Sources */,
