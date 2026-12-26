@@ -68,9 +68,15 @@ class BoringViewModel: NSObject, ObservableObject {
     /// content move in one frame.
     var onWindowLayoutChange: (() -> Void)?
     private var surfaceMetrics: NotchLayoutMetrics?
-    private var returnToOriginTask: Task<Void, Never>?
+    private var glideTask: Task<Void, Never>?
 
     var isMoved: Bool { windowLayout != nil }
+
+    /// True in Move mode, which `NotchMoveController` runs.
+    @Published private(set) var isInMoveMode = false
+    @Published private(set) var isDragging = false
+    /// The pill's unsnapped center and what it holds on to, while it follows the pointer.
+    private var drag: (center: CGPoint, update: NotchDragUpdate)?
 
     let webcamManager = WebcamManager.shared
     @Published var isCameraExpanded: Bool = false
@@ -255,65 +261,88 @@ class BoringViewModel: NSObject, ObservableObject {
 
     /// Recomputes where the notch belongs from the stored record, the current sizes and the display.
     func refreshPlacement() {
-        if coordinator.isScreenLocked { cancelReturnToOrigin() }
-        guard returnToOriginTask == nil else { return }
-        let layout = currentWindowLayout()
+        if coordinator.isScreenLocked { cancelGlide() }
+        guard glideTask == nil else { return }
+        if let drag, !coordinator.isScreenLocked {
+            dragPill(toCenter: drag.center)
+        } else {
+            apply(currentWindowLayout())
+        }
+    }
+
+    private func apply(_ layout: NotchWindowLayout?, animated: Bool = true) {
         guard layout != windowLayout else { return }
-        let wasMoved = isMoved
-        windowLayout = layout
-        if isMoved != wasMoved {
-            closedNotchSize = currentClosedNotchSize()
-            physicalNotchSize = currentPhysicalNotchSize()
-            if notchState == .closed { notchSize = closedNotchSize }
+        withTransaction(\.disablesAnimations, !animated) {
+            let wasMoved = isMoved
+            windowLayout = layout
+            if isMoved != wasMoved {
+                closedNotchSize = currentClosedNotchSize()
+                physicalNotchSize = currentPhysicalNotchSize()
+                if notchState == .closed { notchSize = closedNotchSize }
+            }
         }
         onWindowLayoutChange?()
     }
 
     /// Closes the notch if needed, glides it back to the top center and forgets its stored place.
     func returnToOrigin() {
-        guard isMoved, returnToOriginTask == nil, let uuid = screenUUID else { return }
+        guard isMoved, !isInMoveMode, glideTask == nil, let uuid = screenUUID else { return }
         let wasOpen = notchState == .open
         if wasOpen { close() }
         guard notchState == .closed else { return }
-
-        returnToOriginTask = Task { @MainActor [weak self] in
-            if wasOpen {
-                try? await Task.sleep(for: .seconds(NotchLyricMotion.closeFlightDuration))
-            }
-            guard !Task.isCancelled, let self else { return }
+        glideToStoredPlace(delay: wasOpen ? NotchLyricMotion.closeFlightDuration : 0) {
             Defaults[.displayNotchPlacement][uuid] = nil
-            if let layout = self.windowLayout, let screen = NSScreen.screen(withUUID: uuid) {
-                let returning = layout.returning(
-                    toOrigin: NotchPlacementGeometry.originFrame(
-                        displaySize: screen.frame.size, surfaceSize: layout.closed.frame.size
-                    ),
-                    windowFrame: NotchPlacementGeometry.originFrame(
-                        displaySize: screen.frame.size, surfaceSize: windowSize
-                    )
+        }
+    }
+
+    /// Glides the closed notch to where the stored record puts it.
+    private func glideToStoredPlace(delay: TimeInterval = 0, beforeGliding: @escaping () -> Void = {}) {
+        glideTask = Task { @MainActor [weak self] in
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard !Task.isCancelled, let self else { return }
+            beforeGliding()
+            let target = self.currentWindowLayout()
+            // From the origin there is no layout yet: start from the target's, pinned as at the origin.
+            if let start = self.windowLayout ?? target?.pinned(like: nil),
+               let screen = self.screenUUID.flatMap({ NSScreen.screen(withUUID: $0) })
+            {
+                let originWindow = NotchPlacementGeometry.originFrame(
+                    displaySize: screen.frame.size, surfaceSize: windowSize
                 )
-                self.windowLayout = returning
-                self.onWindowLayoutChange?()
+                var gliding = start.gliding(
+                    to: target?.closed.frame ?? NotchPlacementGeometry.originFrame(
+                        displaySize: screen.frame.size, surfaceSize: start.closed.frame.size
+                    ),
+                    windowFrame: target?.windowFrame ?? originWindow
+                )
+                if !self.isMoved { gliding.windowFrame = gliding.windowFrame.union(originWindow) }
+                self.apply(gliding)
                 try? await Task.sleep(for: .seconds(NotchLyricMotion.closeFlightDuration))
                 guard !Task.isCancelled else { return }
-                if returning.surfacePin(isOpen: false) != .init(x: screen.frame.width / 2, y: 0) {
+                let settled = gliding.pinned(like: target)
+                if settled != gliding {
                     // The surface changes the side it is pinned to without moving: do not animate that.
-                    var pinnedToTop = returning
-                    pinnedToTop.closed.edge = nil
-                    pinnedToTop.open.growth = .down
-                    withTransaction(\.disablesAnimations, true) { self.windowLayout = pinnedToTop }
-                    self.onWindowLayoutChange?()
+                    self.apply(settled, animated: false)
                     try? await Task.sleep(for: .milliseconds(20))
                     guard !Task.isCancelled else { return }
                 }
             }
-            self.returnToOriginTask = nil
+            self.glideTask = nil
             self.refreshPlacement()
         }
     }
 
-    private func cancelReturnToOrigin() {
-        returnToOriginTask?.cancel()
-        returnToOriginTask = nil
+    private func cancelGlide() {
+        glideTask?.cancel()
+        glideTask = nil
+    }
+
+    private var layoutMetrics: NotchLayoutMetrics {
+        surfaceMetrics ?? NotchLayoutMetrics(
+            fallbackClosedSize: CGSize(
+                width: defaultClosedNotchWidth, height: getClosedNotchSize(screenUUID: screenUUID).height
+            )
+        )
     }
 
     private func currentWindowLayout() -> NotchWindowLayout? {
@@ -323,20 +352,128 @@ class BoringViewModel: NSObject, ObservableObject {
               let record = Defaults[.displayNotchPlacement][uuid],
               let screen = NSScreen.screen(withUUID: uuid)
         else { return nil }
-        let metrics = surfaceMetrics ?? NotchLayoutMetrics(
-            fallbackClosedSize: CGSize(
-                width: defaultClosedNotchWidth, height: getClosedNotchSize(screenUUID: uuid).height
-            )
-        )
         return NotchPlacementGeometry.windowLayout(
             record: record,
             mode: .island,
-            closedMetrics: metrics.closed,
-            cardMetrics: metrics.card,
+            closedMetrics: layoutMetrics.closed,
+            cardMetrics: layoutMetrics.card,
             area: NotchDisplayArea(size: screen.frame.size),
             physicalNotch: screen.localPhysicalNotchRect,
             windowMargin: movedWindowMargin
         )
+    }
+
+    // MARK: - Move mode
+
+    var canEnterMoveMode: Bool {
+        !coordinator.isScreenLocked
+            && !coordinator.helloAnimationRunning
+            && !SharingStateManager.shared.preventNotchClose
+            && !hideOnClosed
+    }
+
+    /// Closes an open card first; the pill can be dragged once that animation has ended.
+    func requestMoveMode() {
+        guard canEnterMoveMode, !isInMoveMode else { return }
+        let wasOpen = notchState == .open
+        if wasOpen { close() }
+        guard notchState == .closed else { return }
+        Task { @MainActor [weak self] in
+            if wasOpen { try? await Task.sleep(for: .seconds(NotchLyricMotion.closeFlightDuration)) }
+            guard let self, self.canEnterMoveMode, self.notchState == .closed else { return }
+            NotchMoveController.shared.begin(self)
+        }
+    }
+
+    /// Only `NotchMoveController` calls this and the functions below.
+    func enterMoveMode() {
+        cancelGlide()
+        refreshPlacement()
+        isInMoveMode = true
+    }
+
+    /// The closed notch at the origin, in display-local coordinates.
+    var originPlacement: NotchClosedPlacement? {
+        guard let uuid = screenUUID, let screen = NSScreen.screen(withUUID: uuid) else { return nil }
+        let isIsland = DisplayNotchSettings.usesDynamicIsland(forUUID: uuid)
+        let silhouette: NotchSilhouette = isIsland ? .island : .notch(.top)
+        let offset = isIsland
+            ? DisplayNotchSettings.defaultDynamicIslandTopInset(for: screen)
+                + CGFloat(DisplayNotchSettings.tuning(forUUID: uuid).verticalOffset)
+            : 0
+        return NotchClosedPlacement(
+            frame: NotchPlacementGeometry.originFrame(
+                displaySize: screen.frame.size,
+                surfaceSize: layoutMetrics.closed.outerSize(for: silhouette),
+                verticalOffset: offset
+            ),
+            silhouette: silhouette
+        )
+    }
+
+    /// The closed notch where it is now, in display-local coordinates.
+    var closedPillFrame: CGRect? { windowLayout?.closed.frame ?? originPlacement?.frame }
+
+    /// Moves the pill with the pointer. Returns true when it caught or left a magnetic place.
+    @discardableResult
+    func dragPill(toCenter center: CGPoint) -> Bool {
+        guard isInMoveMode,
+              let screen = screenUUID.flatMap({ NSScreen.screen(withUUID: $0) }),
+              let origin = originPlacement
+        else { return false }
+        let metrics = layoutMetrics
+        let area = NotchDisplayArea(size: screen.frame.size)
+        let previous = drag?.update.anchor ?? (isMoved ? .free : .origin)
+        let update = NotchPlacementGeometry.dragUpdate(
+            center: center, previous: previous, mode: .island,
+            metrics: metrics.closed, area: area, origin: origin
+        )
+        drag = (center, update)
+        if !isDragging { isDragging = true }
+        // Resting against an edge is not magnetic for an island.
+        let snapped = (previous == .origin) != (update.anchor == .origin)
+        // Following the pointer must not lag behind it; only the magnet animates.
+        apply(
+            update.anchor == .origin ? nil : NotchPlacementGeometry.dragLayout(
+                update.placement, closedMetrics: metrics.closed, cardMetrics: metrics.card,
+                area: area, physicalNotch: screen.localPhysicalNotchRect, windowSize: windowSize
+            ),
+            animated: snapped
+        )
+        return snapped
+    }
+
+    /// Stores where the pill was dropped.
+    func saveDrag() {
+        guard let update = drag?.update, let uuid = screenUUID,
+              let screen = NSScreen.screen(withUUID: uuid)
+        else { return }
+        let record = NotchPlacementGeometry.releaseRecord(
+            update, mode: .island, area: NotchDisplayArea(size: screen.frame.size),
+            physicalNotch: screen.localPhysicalNotchRect
+        )
+        if Defaults[.displayNotchPlacement][uuid] != record { Defaults[.displayNotchPlacement][uuid] = record }
+    }
+
+    /// Ends Move mode and puts the pill where the stored record says.
+    func leaveMoveMode(animated: Bool) {
+        guard isInMoveMode else { return }
+        let wasDragged = drag != nil
+        drag = nil
+        isDragging = false
+        isInMoveMode = false
+        let current = windowLayout?.closed.frame
+        let target = currentWindowLayout()?.closed.frame
+        if animated, wasDragged, notchState == .closed, !coordinator.isScreenLocked, !isSamePlace(current, target) {
+            glideToStoredPlace()
+        } else {
+            refreshPlacement()
+        }
+    }
+
+    private func isSamePlace(_ a: CGRect?, _ b: CGRect?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        return abs(a.midX - b.midX) < 0.5 && abs(a.midY - b.midY) < 0.5
     }
 
     /// The window's frame in global coordinates.
@@ -392,8 +529,9 @@ class BoringViewModel: NSObject, ObservableObject {
     }
 
     func open() {
-        if returnToOriginTask != nil {
-            cancelReturnToOrigin()
+        guard !isInMoveMode else { return }
+        if glideTask != nil {
+            cancelGlide()
             refreshPlacement()
         }
         self.physicalNotchSize = currentPhysicalNotchSize()

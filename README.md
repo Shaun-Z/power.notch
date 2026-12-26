@@ -95,6 +95,7 @@ Say hello to **powerNotch** — it turns your Mac's notch, or a Dynamic Island o
 - **Battery & Charging Indicator** — Live charging status and percentage indicator.
 - **Mirror (Webcam)** — Quick camera preview directly from the notch.
 - **Gestures** — Swipe down on the notch with two fingers to open it and up to close it, at an adjustable sensitivity (beta).
+- **Move It Anywhere** — Right-click the notch or Dynamic Island, choose **Move** and drag it to any place on its display. Each display remembers its own position; **Return to Original Position** brings it back to the top center.
 - **Liquid Glass & Dynamic Island** — Per-display Notch/Dynamic Island modes, Follow system/Light/Dark/Custom glass colors, and an app-specific opacity control. Native Liquid Glass requires macOS 26 or later; earlier versions use a blur material fallback.
 - **Physical Notch Blending** — A black collapsed surface and soft shading blend the expanded glass card into your Mac's physical notch.
 - **AI Usage & Desktop Widgets** — Limits, balances and usage trends for OpenAI Codex, Claude Code, Antigravity, GitHub Copilot, Cursor, OpenCode, Xiaomi MiMo, OpenRouter, DeepSeek, z.ai/GLM, and Kimi/Moonshot, in the notch and in desktop widgets, including trends pulled from your other machines over SSH. Optional and off in the notch by default; see [AI Usage](#ai-usage).

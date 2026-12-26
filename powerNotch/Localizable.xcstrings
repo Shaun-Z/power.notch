@@ -7768,6 +7768,12 @@
     "Drag providers to change their widget order." : {
 
     },
+    "Drag to move. Click elsewhere to exit." : {
+
+    },
+    "Drag to move. Press Esc to cancel." : {
+
+    },
     "Drop files here" : {
       "localizations" : {
         "ar" : {
@@ -13998,6 +14004,9 @@
 
     },
     "More transparent" : {
+
+    },
+    "Move" : {
 
     },
     "Multi-Machine Trends" : {

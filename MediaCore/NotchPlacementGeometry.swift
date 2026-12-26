@@ -187,6 +187,27 @@ struct NotchDragUpdate: Equatable, Sendable {
     var anchor: NotchDragAnchor
 }
 
+/// One press on the pill in Move mode, from mouse down to mouse up.
+struct NotchPointerDrag: Equatable, Sendable {
+    static let threshold: CGFloat = 3
+
+    private let start: CGPoint
+    private let grabOffset: CGSize
+    private(set) var isDragging = false
+
+    init(start: CGPoint, pillCenter: CGPoint) {
+        self.start = start
+        grabOffset = CGSize(width: start.x - pillCenter.x, height: start.y - pillCenter.y)
+    }
+
+    /// Where the pill's center belongs, or `nil` while the pointer has not moved far enough for a drag.
+    mutating func move(to point: CGPoint) -> CGPoint? {
+        if hypot(point.x - start.x, point.y - start.y) >= Self.threshold { isDragging = true }
+        guard isDragging else { return nil }
+        return CGPoint(x: point.x - grabOffset.width, y: point.y - grabOffset.height)
+    }
+}
+
 /// Where an open card is shown.
 struct NotchExpansion: Equatable, Sendable {
     enum Growth: Equatable, Sendable {
@@ -217,15 +238,23 @@ struct NotchWindowLayout: Equatable, Sendable {
             .offsetBy(dx: -windowFrame.minX, dy: -windowFrame.minY)
     }
 
-    /// The layout to animate towards when the notch goes back to the origin. The window covers the whole
+    /// The layout to animate towards when the notch glides to another place. The window covers the whole
     /// way, and the surface keeps the side it is pinned to until it has arrived.
-    func returning(toOrigin origin: CGRect, windowFrame originWindow: CGRect) -> NotchWindowLayout {
+    func gliding(to pill: CGRect, windowFrame targetWindow: CGRect) -> NotchWindowLayout {
         var layout = self
         layout.closed.frame = CGRect(
-            x: origin.midX - closed.frame.width / 2, y: origin.minY,
+            x: pill.midX - closed.frame.width / 2, y: pill.minY,
             width: closed.frame.width, height: closed.frame.height
         )
-        layout.windowFrame = windowFrame.union(originWindow)
+        layout.windowFrame = windowFrame.union(targetWindow)
+        return layout
+    }
+
+    /// The same places, with the surface pinned the way it is in `other`, or as at the origin.
+    func pinned(like other: NotchWindowLayout?) -> NotchWindowLayout {
+        var layout = self
+        layout.closed.edge = other?.closed.edge
+        layout.open.growth = other?.open.growth ?? .down
         return layout
     }
 
@@ -614,6 +643,42 @@ enum NotchPlacementGeometry {
         CGRect(
             x: pill.midX - windowSize.width / 2, y: pill.midY - windowSize.height / 2,
             width: windowSize.width, height: windowSize.height
+        )
+    }
+
+    /// The layout while the pill follows the pointer.
+    static func dragLayout(
+        _ placement: NotchClosedPlacement,
+        closedMetrics: NotchSurfaceMetrics,
+        cardMetrics: NotchSurfaceMetrics,
+        area: NotchDisplayArea,
+        physicalNotch: CGRect?,
+        windowSize: CGSize
+    ) -> NotchWindowLayout {
+        NotchWindowLayout(
+            closed: placement,
+            open: expansion(
+                from: placement, closedMetrics: closedMetrics, cardMetrics: cardMetrics,
+                area: area, physicalNotch: physicalNotch
+            ),
+            windowFrame: dragWindowFrame(pill: placement.frame, windowSize: windowSize)
+        )
+    }
+
+    /// A hint next to the pill, on the side the card opens towards unless only the other side has room.
+    static func hintFrame(
+        pill: CGRect,
+        size: CGSize,
+        growth: NotchExpansion.Growth,
+        displaySize: CGSize,
+        gap: CGFloat = 8
+    ) -> CGRect {
+        let below = pill.maxY + gap, above = pill.minY - gap - size.height
+        let fitsBelow = below + size.height <= displaySize.height, fitsAbove = above >= 0
+        let goesBelow = growth == .down ? fitsBelow || !fitsAbove : !fitsAbove && fitsBelow
+        return clamp(
+            CGRect(x: pill.midX - size.width / 2, y: goesBelow ? below : above, width: size.width, height: size.height),
+            to: CGRect(origin: .zero, size: displaySize)
         )
     }
 

@@ -421,6 +421,7 @@ struct NotchCardSurface: AnimatableModifier {
     let showBaseGlassRim: Bool
     let showFluidMusicRim: Bool
     let themeColor: NSColor
+    var showsMoveOutline = false
 
     var animatableData: AnimatablePair<
         AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>,
@@ -495,6 +496,10 @@ struct NotchCardSurface: AnimatableModifier {
                         outwardMusicGlow: (physicalNotchSize?.height ?? 0) > 0,
                         themeColor: themeColor
                     )
+                }
+                if showsMoveOutline && isVisible {
+                    // Twice the visible width: the outer half is clipped away.
+                    contour.stroke(Color.effectiveAccent, lineWidth: 4).clipShape(contour)
                 }
             }
         }

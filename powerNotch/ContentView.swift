@@ -701,12 +701,13 @@ struct ContentView: View {
                         isVisible: isNotchVisible,
                         showBaseGlassRim: showBaseGlassRim,
                         showFluidMusicRim: showFluidRim,
-                        themeColor: resolvedFluidMusicRimColor
+                        themeColor: resolvedFluidMusicRimColor,
+                        showsMoveOutline: vm.isInMoveMode
                     ))
                     .conditionalModifier(!liquidGlassNotch) { view in
                         view
                             .shadow(
-                                color: ((vm.notchState == .open || isHovering) && Defaults[.enableShadow])
+                                color: ((vm.notchState == .open || isHovering) && !vm.isDragging && Defaults[.enableShadow])
                                     ? .black.opacity(0.7) : .clear,
                                 radius: Defaults[.cornerRadiusScaling] ? 6 : 4
                             )
@@ -822,6 +823,11 @@ struct ContentView: View {
                             get: { liquidGlassNotch },
                             set: { LiquidGlassAppearance.setEnabled($0) }
                         ))
+                        Button("Move") {
+                            // Let the menu close first.
+                            DispatchQueue.main.async { vm.requestMoveMode() }
+                        }
+                        .disabled(!vm.canEnterMoveMode || vm.isInMoveMode)
                         //                    Button("Edit") { // Doesnt work....
                         //                        let dn = DynamicNotch(content: EditPanelView())
                         //                        dn.toggle()
@@ -980,7 +986,7 @@ struct ContentView: View {
             anyDropDebounceTask?.cancel()
 
             if isTargeted {
-                if vm.notchState == .closed {
+                if vm.notchState == .closed && !vm.isInMoveMode {
                     coordinator.currentView = .shelf
                     doOpen(usePointerSideTab: false)
                 }
@@ -1376,7 +1382,7 @@ struct ContentView: View {
 
     @ViewBuilder
     var dragDetector: some View {
-        if Defaults[.boringShelf] && vm.notchState == .closed && !coordinator.isScreenLocked {
+        if Defaults[.boringShelf] && vm.notchState == .closed && !coordinator.isScreenLocked && !vm.isInMoveMode {
             let region = vm.windowLayout?.localDropRegion
             Color.clear
                 .frame(maxWidth: region?.width ?? .infinity, maxHeight: region?.height ?? .infinity)
@@ -1433,6 +1439,7 @@ struct ContentView: View {
     }
 
     private func doOpen(usePointerSideTab: Bool = true) {
+        guard !vm.isInMoveMode else { return }
         if usePointerSideTab,
            vm.notchState == .closed,
            let targetTab = preferredTabForPointerLocation()
@@ -1447,7 +1454,7 @@ struct ContentView: View {
     // MARK: - Hover Management
 
     private func handleHover(_ hovering: Bool) {
-        if coordinator.firstLaunch { return }
+        if coordinator.firstLaunch || (hovering && vm.isInMoveMode) { return }
         hoverTask?.cancel()
         
         if hovering {
@@ -1501,7 +1508,7 @@ struct ContentView: View {
     // MARK: - Gesture Handling
 
     private func handleDownGesture(translation: CGFloat, phase: NSEvent.Phase) {
-        guard vm.notchState == .closed else { return }
+        guard vm.notchState == .closed, !vm.isInMoveMode else { return }
 
         if phase == .ended {
             withAnimation(animationSpring) { gestureProgress = .zero }

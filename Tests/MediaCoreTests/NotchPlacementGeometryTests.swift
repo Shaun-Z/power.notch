@@ -495,7 +495,7 @@ private func legacy(_ override: Bool?, _ all: Bool?, tuned: Bool, physical: Bool
     }
 }
 
-@Test func returningCoversTheWholeWayBack() throws {
+@Test func glidingCoversTheWholeWay() throws {
     let originWindow = Geometry.originFrame(displaySize: external, surfaceSize: CGSize(width: 720, height: 276))
     for edge in [nil] + NotchEdge.allCases.map(Optional.some) {
         for y in [0.2, 0.9] {
@@ -504,13 +504,69 @@ private func legacy(_ override: Bool?, _ all: Bool?, tuned: Bool, physical: Bool
                 closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area(),
                 physicalNotch: nil, windowMargin: CGSize(width: 18, height: 26)
             ))
-            let returning = layout.returning(toOrigin: origin().frame, windowFrame: originWindow)
-            #expect(returning.closed.frame.midX == 960 && returning.closed.frame.minY == 0)
-            #expect(returning.closed.frame.size == layout.closed.frame.size)
-            #expect(contains(returning.windowFrame, layout.closed.frame))
-            #expect(contains(returning.windowFrame, returning.closed.frame))
-            #expect(returning.horizontalPin == layout.horizontalPin)
-            #expect(returning.open.growth == layout.open.growth)
+            let gliding = layout.gliding(to: origin().frame, windowFrame: originWindow)
+            #expect(gliding.closed.frame.midX == 960 && gliding.closed.frame.minY == 0)
+            #expect(gliding.closed.frame.size == layout.closed.frame.size)
+            #expect(contains(gliding.windowFrame, layout.closed.frame))
+            #expect(contains(gliding.windowFrame, gliding.closed.frame))
+            #expect(gliding.horizontalPin == layout.horizontalPin)
+            #expect(gliding.open.growth == layout.open.growth)
+
+            // Once there, only the pinned side changes.
+            let settled = gliding.pinned(like: nil)
+            #expect(settled.surfacePin(isOpen: false) == CGPoint(x: 960, y: 0))
+            #expect(settled.closed.frame == gliding.closed.frame && settled.windowFrame == gliding.windowFrame)
+            #expect(settled.pinned(like: layout).surfacePin(isOpen: false) == gliding.surfacePin(isOpen: false))
+        }
+    }
+}
+
+// MARK: Move mode
+
+@Test func aShortMovementIsNotADrag() {
+    var press = NotchPointerDrag(start: CGPoint(x: 110, y: 205), pillCenter: CGPoint(x: 100, y: 200))
+    #expect(press.move(to: CGPoint(x: 112.9, y: 205)) == nil)
+    #expect(!press.isDragging)
+    #expect(press.move(to: CGPoint(x: 113, y: 205)) == CGPoint(x: 103, y: 200))
+    // Coming back to where it started does not turn the drag into a click again.
+    #expect(press.move(to: CGPoint(x: 110, y: 205)) == CGPoint(x: 100, y: 200))
+    #expect(press.isDragging)
+}
+
+@Test func theDraggedPillStaysOnItsDisplayInTheMiddleOfTheWindow() {
+    let windowSize = CGSize(width: 720, height: 276)
+    for x in stride(from: CGFloat(-400), through: external.width + 400, by: 100) {
+        for y in stride(from: CGFloat(-300), through: external.height + 300, by: 100) {
+            let update = drag(x, y, mode: .island)
+            let layout = Geometry.dragLayout(
+                update.placement, closedMetrics: pillMetrics, cardMetrics: cardMetrics,
+                area: area(), physicalNotch: nil, windowSize: windowSize
+            )
+            #expect(contains(CGRect(origin: .zero, size: external), layout.closed.frame))
+            #expect(layout.windowFrame.size == windowSize)
+            #expect(layout.windowFrame.midX == layout.closed.frame.midX)
+            #expect(layout.windowFrame.midY == layout.closed.frame.midY)
+        }
+    }
+}
+
+@Test func theHintSitsOnTheOpeningSideAndStaysOnScreen() {
+    let size = CGSize(width: 240, height: 28)
+    let middle = rect(center: CGPoint(x: 900, y: 500), pillMetrics.islandSize)
+    #expect(Geometry.hintFrame(pill: middle, size: size, growth: .down, displaySize: external)
+        == CGRect(x: 780, y: 523, width: 240, height: 28))
+    #expect(Geometry.hintFrame(pill: middle, size: size, growth: .up, displaySize: external)
+        == CGRect(x: 780, y: 449, width: 240, height: 28))
+
+    let display = CGRect(origin: .zero, size: external)
+    for x in [CGFloat(130), 960, 1790] {
+        for y in [CGFloat(15), 540, 1065] {
+            for growth in [NotchExpansion.Growth.down, .up] {
+                let pill = rect(center: CGPoint(x: x, y: y), pillMetrics.islandSize)
+                let hint = Geometry.hintFrame(pill: pill, size: size, growth: growth, displaySize: external)
+                #expect(contains(display, hint))
+                #expect(!Geometry.overlaps(hint, pill))
+            }
         }
     }
 }

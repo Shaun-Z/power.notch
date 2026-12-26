@@ -109,6 +109,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.isScreenLocked = true
         coordinator.currentView = .home
         closeNotchTask?.cancel()
+        NotchMoveController.shared.end(animated: false)
         viewModels.values.forEach {
             $0.close()
             $0.refreshPlacement()
@@ -161,6 +162,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func removeWindow(forUUID uuid: String) {
+        if let viewModel = viewModels[uuid] { NotchMoveController.shared.cancel(for: viewModel) }
         if let window = windows.removeValue(forKey: uuid) {
             window.close()
             NotchSpaceManager.shared.notchSpace.windows.remove(window)
@@ -223,7 +225,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func handleDragEntersNotchRegion(onScreen screen: NSScreen) {
         guard !isScreenLocked else { return }
-        guard let uuid = screen.displayUUID, let viewModel = viewModels[uuid] else { return }
+        guard let uuid = screen.displayUUID, let viewModel = viewModels[uuid], !viewModel.isInMoveMode else { return }
         viewModel.open()
         coordinator.currentView = .shelf
     }
@@ -372,7 +374,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                         ?? self.viewModels.values.first
                 }
 
-                guard let viewModel = targetViewModel else { return }
+                guard let viewModel = targetViewModel, !viewModel.isInMoveMode else { return }
 
                 self.closeNotchTask?.cancel()
                 self.closeNotchTask = nil
@@ -436,6 +438,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func screenConfigurationDidChange() {
+        NotchMoveController.shared.end(animated: false)
         let currentScreens = NSScreen.screens
 
         let screensChanged =
