@@ -477,6 +477,24 @@ private func legacy(_ override: Bool?, _ all: Bool?, tuned: Bool, physical: Bool
         == CGRect(x: 0, y: 480, width: 220, height: 70))
 }
 
+@Test func theLocalDropRegionIsRelativeToTheWindowAndStaysInside() throws {
+    for (x, y) in [(0.5, 0.5), (0.0, 0.5), (1.0, 1.0), (0.3, 0.97)] {
+        let layout = try #require(Geometry.windowLayout(
+            record: .init(x: x, y: y, attachedEdge: nil), mode: .island,
+            closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area(),
+            physicalNotch: nil, windowMargin: CGSize(width: 18, height: 26)
+        ))
+        let onDisplay = Geometry.dropRegion(
+            pill: layout.closed.frame, displaySize: external, openSize: cardMetrics.islandSize
+        )
+        let local = layout.localDropRegion
+        #expect(contains(CGRect(origin: .zero, size: layout.windowFrame.size), local))
+        // The same place as the region that opens the notch, as far as the window reaches.
+        #expect(local.offsetBy(dx: layout.windowFrame.minX, dy: layout.windowFrame.minY)
+            == onDisplay.intersection(layout.windowFrame))
+    }
+}
+
 @Test func windowsContainTheirContentAnywhereOnScreen() throws {
     var generator = SeededGenerator(state: 42)
     var anchor = NotchDragAnchor.origin

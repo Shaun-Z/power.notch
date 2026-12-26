@@ -733,7 +733,7 @@ struct NotchGlassBackground: View {
                         }
                     }
                     .overlay(alignment: .top) {
-                        if suppression > 0.001 {
+                        if suppression > 0.001 && isVisible {
                             Color.black
                                 .opacity(suppression)
                                 .frame(width: edge.isVertical ? 2 : nil, height: edge.isVertical ? nil : 2)

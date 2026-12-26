@@ -268,6 +268,10 @@ struct NotchUnifiedLyricOverlay: View {
                 .onChange(of: currentOpenRect) { _, newRect in
                     updateOpenPosition(newRect)
                 }
+                .onChange(of: movedOpenStrip) { _, _ in
+                    // The card has another place in the window now, so its remembered lyric slot is wrong.
+                    if !isOpen { settledOpenRect = .zero }
+                }
                 .onAppear {
                     mountOverlay(at: targetRect)
                 }
