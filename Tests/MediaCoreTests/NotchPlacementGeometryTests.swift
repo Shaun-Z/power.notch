@@ -135,7 +135,12 @@ private func dockArea(_ size: CGSize = external, bottom: CGFloat = 0, left: CGFl
     #expect(dockArea(bottom: 16).insets == .init(bottom: 16))
     #expect(dockArea(bottom: 4, left: 70).insets == .init(left: 70))
     // Unusable values fall back to the display's own edges.
-    for frame in [CGRect.zero, .null, .infinite, CGRect(x: CGFloat.nan, y: 0, width: 10, height: 10)] {
+    for frame in [
+        CGRect.zero, .null, .infinite, CGRect(x: CGFloat.nan, y: 0, width: 10, height: 10),
+        CGRect(x: 0, y: 0, width: 1920, height: CGFloat.nan),
+        // Not on this display.
+        CGRect(x: 80, y: 0, width: 2000, height: 1080), CGRect(x: 0, y: -100, width: 1920, height: 1080),
+    ] {
         #expect(NotchDisplayArea(size: external, visibleFrame: frame).insets == .init())
     }
 }
