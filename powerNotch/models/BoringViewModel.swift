@@ -73,6 +73,8 @@ class BoringViewModel: NSObject, ObservableObject {
     private var glideTask: Task<Void, Never>?
     /// The display and its Dock. Kept while the card is open, which stays where it is until it closes.
     private var displayArea: NotchDisplayArea?
+    /// The Dock as it is now, also while an open card keeps the place it was opened at.
+    @Published private(set) var dockPanel: DockPanel?
 
     var isMoved: Bool { windowLayout != nil }
 
@@ -290,6 +292,7 @@ class BoringViewModel: NSObject, ObservableObject {
 
     /// Follows the Dock after it moved, changed its size or was hidden.
     func displayAreaDidChange() {
+        updateDockPanel()
         guard notchState == .closed else { return }
         updateDisplayArea()
         // A glide on its way looks up the place once more when it ends.
@@ -303,7 +306,17 @@ class BoringViewModel: NSObject, ObservableObject {
         glideToStoredPlace()
     }
 
+    private func updateDockPanel() {
+        var panel: DockPanel?
+        if !DockObserver.shared.hidesAutomatically,
+           let screen = NSScreen.screens.first(where: { $0.displayUUID == screenUUID }),
+           case .panel(let shown) = DockObserver.shared.state(on: screen)
+        { panel = shown }
+        if dockPanel != panel { dockPanel = panel }
+    }
+
     private func updateDisplayArea() {
+        updateDockPanel()
         // `NSScreen.screen(withUUID:)` may still have the screen from before the change.
         guard let uuid = screenUUID, let screen = NSScreen.screens.first(where: { $0.displayUUID == uuid }) else {
             displayArea = nil

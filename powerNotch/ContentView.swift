@@ -532,6 +532,19 @@ struct ContentView: View {
         return UnitPoint(x: x, y: growsUp ? 1 : 0)
     }
 
+    /// The part of the music light that goes around the Dock. Where the Dock's outline is not known, the
+    /// light ends at the ears.
+    private var dockGlow: DockGlow? {
+        guard isOnDock, let dock = vm.dockPanel, let layout = vm.windowLayout,
+              let fusion = DockFusion(
+                  notch: vm.notchState == .open ? layout.open.cardFrame : layout.closed.frame, dock: dock
+              )
+        else { return nil }
+        return DockGlow(
+            fusion: fusion, ear: topCornerRadius, bottomCornerRadius: bottomCornerRadius, color: resolvedFluidMusicRimColor
+        )
+    }
+
     /// The surface's fixed point within the window, for scaling it during a gesture.
     private var gestureScaleAnchor: UnitPoint {
         guard let layout = vm.windowLayout else { return .top }
@@ -704,6 +717,7 @@ struct ContentView: View {
             isScreenLocked: coordinator.isScreenLocked, notchOpen: vm.notchState == .open, feature: .rim
         ) != nil
         let showBaseGlassRim = liquidGlassNotch && isNotchVisible && !showFluidRim
+        let dockGlow = showFluidRim ? dockGlow : nil
 
         // Unified open insets: both Hanging Notch and Dynamic Island share identical inner
         // content coordinates (d = 14pt scaled / 10pt unscaled from the 640×226 main card body).
@@ -1026,6 +1040,10 @@ struct ContentView: View {
         }
         .onChange(of: placementMetrics, initial: true) { updatePlacementMetrics() }
         .onAppear { outlineEdge = targetSilhouette.edge ?? outlineEdge }
+        .onChange(of: dockGlow, initial: true) { _, glow in
+            DockGlowController.shared.update(glow, on: vm.screenUUID, animated: !vm.isDragging)
+        }
+        .onDisappear { DockGlowController.shared.update(nil, on: vm.screenUUID, animated: false) }
         .onChange(of: targetSilhouette.edge) { _, edge in turnOutline(to: edge) }
         .onChange(of: coordinator.currentView) { _, newView in
             guard vm.notchState == .open else { return }
