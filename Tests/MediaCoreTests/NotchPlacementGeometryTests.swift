@@ -71,31 +71,46 @@ private func center(_ distance: CGFloat, from edge: NotchEdge) -> CGPoint {
     }
 }
 
+private func legacy(_ override: Bool?, _ all: Bool?, tuned: Bool, physical: Bool) -> NotchDisplayMode.LegacyShape {
+    .init(override: override, defaultValue: all, hasIslandTuning: tuned, hasPhysicalNotch: physical)
+}
+
 @Test func modeIsInferredFromEarlierShapeKeys() {
+    // Columns: this display's stored value, the "All ..." value, tuned, hardware notch, result.
+    let rows: [(Bool?, Bool?, Bool, Bool, NotchDisplayMode)] = [
+        (nil, true, false, true, .island), (nil, false, true, false, .notch),
+        (false, true, true, false, .notch), (true, false, false, true, .island),
+        (true, nil, false, true, .island), (false, nil, false, false, .notch), (false, nil, true, false, .notch),
+        (nil, nil, true, false, .island), (true, nil, true, false, .island),
+        (true, nil, false, false, .island),
+        (false, nil, false, true, .auto), (false, nil, true, true, .auto),
+        (nil, nil, false, false, .auto), (nil, nil, false, true, .auto), (nil, nil, true, true, .auto),
+    ]
+    for (stored, all, tuned, physical, expected) in rows {
+        let shape = legacy(stored, all, tuned: tuned, physical: physical)
+        #expect(shape.inferredMode == expected, "\(shape)")
+    }
+}
+
+@Test func upgradingKeepsEveryExplicitShapeAndNewKeysWin() {
     for physical in [false, true] {
-        for legacyOverride in [nil, false, true] as [Bool?] {
-            for legacyDefault in [nil, false, true] as [Bool?] {
-                let mode = NotchDisplayMode.resolve(
-                    override: nil, defaultMode: nil,
-                    legacyOverride: legacyOverride, legacyDefault: legacyDefault, hasPhysicalNotch: physical
-                )
-                // The rule of earlier versions (`resolvedDynamicIslandMode`).
-                let legacyIsland = legacyOverride ?? legacyDefault ?? !physical
-                if mode == .auto {
-                    #expect(legacyDefault == nil && legacyIsland == !physical)
-                } else {
-                    #expect(mode == (legacyIsland ? .island : .notch))
-                    #expect(legacyDefault != nil || legacyIsland == physical)
-                }
-                for newValue in NotchDisplayMode.allCases {
-                    #expect(NotchDisplayMode.resolve(
-                        override: newValue, defaultMode: .auto,
-                        legacyOverride: legacyOverride, legacyDefault: legacyDefault, hasPhysicalNotch: physical
-                    ) == newValue)
-                    #expect(NotchDisplayMode.resolve(
-                        override: nil, defaultMode: newValue,
-                        legacyOverride: legacyOverride, legacyDefault: legacyDefault, hasPhysicalNotch: physical
-                    ) == newValue)
+        for stored in [nil, false, true] as [Bool?] {
+            for all in [nil, false, true] as [Bool?] {
+                for tuned in [false, true] {
+                    let shape = legacy(stored, all, tuned: tuned, physical: physical)
+                    // The rule of earlier versions (`resolvedDynamicIslandMode`).
+                    let wasIsland = stored ?? all ?? !physical
+                    switch shape.inferredMode {
+                    case .island: #expect(wasIsland)
+                    case .notch: #expect(!wasIsland)
+                    // Auto shows a notch at the origin, so only an untouched display may change shape.
+                    case .auto: #expect(!wasIsland || (stored == nil && all == nil && !tuned && !physical))
+                    }
+                    for mode in NotchDisplayMode.allCases {
+                        #expect(NotchDisplayMode.resolve(override: mode, defaultMode: .auto, legacy: shape) == mode)
+                        #expect(NotchDisplayMode.resolve(override: nil, defaultMode: mode, legacy: shape) == mode)
+                    }
+                    #expect(NotchDisplayMode.resolve(override: nil, defaultMode: nil, legacy: shape) == shape.inferredMode)
                 }
             }
         }

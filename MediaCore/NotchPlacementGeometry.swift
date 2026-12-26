@@ -27,25 +27,38 @@ enum NotchDisplayMode: String, CaseIterable, Codable, Sendable {
     case notch
 
     /// Reads the new keys first, then infers a mode from the shape keys of earlier versions.
-    /// - Parameters:
-    ///   - legacyOverride: this display's value in `displayDynamicIslandShape`.
-    ///   - legacyDefault: `dynamicIslandShape`, only ever written by the "All ..." buttons.
     static func resolve(
         override: NotchDisplayMode?,
         defaultMode: NotchDisplayMode?,
-        legacyOverride: Bool?,
-        legacyDefault: Bool?,
-        hasPhysicalNotch: Bool
+        legacy: LegacyShape
     ) -> NotchDisplayMode {
-        if let mode = override ?? defaultMode { return mode }
-        if let legacyDefault {
-            return (legacyOverride ?? legacyDefault) ? .island : .notch
+        override ?? defaultMode ?? legacy.inferredMode
+    }
+
+    /// What earlier versions stored about a display's shape. These keys are only read.
+    struct LegacyShape: Equatable, Sendable {
+        /// This display's value in `displayDynamicIslandShape`.
+        var override: Bool?
+        /// `dynamicIslandShape`, only ever written by the "All ..." buttons.
+        var defaultValue: Bool?
+        /// The display has a custom Dynamic Island height or offset.
+        var hasIslandTuning: Bool
+        var hasPhysicalNotch: Bool
+
+        /// The first matching rule wins.
+        var inferredMode: NotchDisplayMode {
+            if let defaultValue {
+                return (override ?? defaultValue) ? .island : .notch
+            }
+            // Changing one display used to write the hardware default (a notch with a hardware notch, an
+            // island without) for the others too. Any other value is the user's own choice.
+            if hasPhysicalNotch { return override == true ? .island : .auto }
+            if override == false { return .notch }
+            // A stored island may be the user's choice or such a copy. Keep it, so nobody loses an island
+            // they picked. A tuned island counts as picked as well.
+            if hasIslandTuning || override == true { return .island }
+            return .auto
         }
-        // Changing one display used to write the hardware default for the others too, so only a value
-        // that differs from the hardware default is known to be the user's own choice.
-        let hardwareDefault = !hasPhysicalNotch
-        guard let legacyOverride, legacyOverride != hardwareDefault else { return .auto }
-        return legacyOverride ? .island : .notch
     }
 }
 
