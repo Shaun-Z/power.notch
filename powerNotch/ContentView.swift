@@ -133,6 +133,9 @@ struct ContentView: View {
 
     private var isOnSideEdge: Bool { silhouette.edge?.isVertical == true }
 
+    /// The flat side lies on the Dock, where the ears are longer.
+    private var isOnDock: Bool { silhouette != .island && (vm.windowLayout?.dockOverlap ?? 0) > 0 }
+
     private func turnOutline(to edge: NotchEdge?) {
         outlineTurnTask?.cancel()
         guard edge != outlineEdge else {
@@ -217,10 +220,7 @@ struct ContentView: View {
             // even when HUD/sneak-peek expands downward so top-left/top-right corners never pinch.
             return max(0, closedVisualHeight / 2)
         }
-        guard vm.notchState == .open && Defaults[.cornerRadiusScaling] else {
-            return cornerRadiusInsets.closed.top
-        }
-        return liquidGlassNotch ? openNotchEarMaxInset : cornerRadiusInsets.opened.top
+        return vm.notchState == .open ? openEar : closedEar
     }
 
     private var defaultClosedVisualHeight: CGFloat {
@@ -305,7 +305,15 @@ struct ContentView: View {
     /// top meniscus ears so the inner 640pt card body and all child elements sit at identical
     /// screen coordinates in both Dynamic Island and Non-Dynamic Island modes.
     private var openOuterEarWidth: CGFloat {
-        silhouette == .island || isOnSideEdge ? 0 : openNotchEar
+        silhouette == .island || isOnSideEdge ? 0 : openEar
+    }
+
+    private var openEar: CGFloat {
+        isOnDock ? NotchSurfaceMetrics.dockEar(height: openNotchSize.height) : openNotchEar
+    }
+
+    private var closedEar: CGFloat {
+        isOnDock ? NotchSurfaceMetrics.dockEar(height: closedVisualHeight) : cornerRadiusInsets.closed.top
     }
 
     private var openNotchEar: CGFloat {
@@ -457,18 +465,18 @@ struct ContentView: View {
     /// On the left and right edges the ears are above and below, so the content is laid out as in an island.
     private var usesIslandLayout: Bool { isDynamicIslandActive || isOnSideEdge }
 
-    private var closedHorizontalPadding: CGFloat { closedHorizontalPadding(islandLayout: usesIslandLayout) }
-
-    private func closedHorizontalPadding(islandLayout: Bool) -> CGFloat {
-        islandLayout
-            ? closedSideClearance
-            : (cornerRadiusInsets.closed.top + closedSideClearance)
+    private var closedHorizontalPadding: CGFloat {
+        closedHorizontalPadding(islandLayout: usesIslandLayout, ear: closedEar)
     }
 
-    private var closedAnimatedWidth: CGFloat { closedAnimatedWidth(islandLayout: usesIslandLayout) }
+    private func closedHorizontalPadding(islandLayout: Bool, ear: CGFloat) -> CGFloat {
+        islandLayout ? closedSideClearance : (ear + closedSideClearance)
+    }
 
-    private func closedAnimatedWidth(islandLayout: Bool) -> CGFloat {
-        let closedHorizontalPadding = closedHorizontalPadding(islandLayout: islandLayout)
+    private var closedAnimatedWidth: CGFloat { closedAnimatedWidth(islandLayout: usesIslandLayout, ear: closedEar) }
+
+    private func closedAnimatedWidth(islandLayout: Bool, ear: CGFloat) -> CGFloat {
+        let closedHorizontalPadding = closedHorizontalPadding(islandLayout: islandLayout, ear: ear)
         let side = closedLiveActivitySide
         let gestureRightMin = max(0, side + gestureProgress / 2)
         if isShowingMusicClosedLiveActivity {
@@ -550,11 +558,11 @@ struct ContentView: View {
         )
     }
 
-    /// The sizes a moved notch is placed with. Overlays size themselves, so theirs is an upper estimate.
+    /// The sizes a moved notch is placed with, away from the Dock. Overlays size themselves, so theirs is an upper estimate.
     private var placementMetrics: NotchLayoutMetrics {
         let ear = cornerRadiusInsets.closed.top
-        var islandWidth = closedAnimatedWidth(islandLayout: true)
-        var notchWidth = closedAnimatedWidth(islandLayout: false)
+        var islandWidth = closedAnimatedWidth(islandLayout: true, ear: ear)
+        var notchWidth = closedAnimatedWidth(islandLayout: false, ear: ear)
         if isShowingSpecialClosedOverlay {
             var width = computedChinWidth
             if coordinator.sneakPeek.show && Defaults[.inlineHUD] {
@@ -589,7 +597,7 @@ struct ContentView: View {
 
     private func lyricsOnlyCapClearance(islandLayout: Bool) -> CGFloat {
         guard islandLayout else { return 0 }
-        return max(0, closedVisualHeight / 2 - closedHorizontalPadding(islandLayout: true))
+        return max(0, closedVisualHeight / 2 - closedHorizontalPadding(islandLayout: true, ear: 0))
     }
 
     private var isShowingClosedAIUsageSummaryInCenter: Bool {
@@ -744,7 +752,7 @@ struct ContentView: View {
                         themeColor: resolvedFluidMusicRimColor,
                         showsMoveOutline: vm.isInMoveMode,
                         edge: outlineEdge,
-                        dockOverlap: silhouette == .island ? 0 : vm.windowLayout?.dockOverlap ?? 0,
+                        dockOverlap: isOnDock ? vm.windowLayout?.dockOverlap ?? 0 : 0,
                         glassOverhang: vm.dragOverhang(reach: NotchGlassBackground.bleed)
                     ))
                     .conditionalModifier(!liquidGlassNotch) { view in

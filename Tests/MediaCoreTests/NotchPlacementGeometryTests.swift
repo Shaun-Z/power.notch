@@ -463,7 +463,7 @@ private func dockArea(_ size: CGSize = external, bottom: CGFloat = 0, left: CGFl
                             metrics: pillMetrics, area: area(size), physicalNotch: notch
                         ))
                         let open = Geometry.expansion(
-                            from: closed, closedMetrics: pillMetrics, cardMetrics: cardMetrics,
+                            from: closed, cardMetrics: cardMetrics,
                             area: area(size), physicalNotch: notch
                         )
                         let context: Comment = "\(size) \(mode) \(String(describing: edge)) \(x) \(y)"
@@ -501,7 +501,7 @@ private func dockArea(_ size: CGSize = external, bottom: CGFloat = 0, left: CGFl
     func open(top: CGFloat) -> NotchExpansion {
         Geometry.expansion(
             from: .init(frame: CGRect(x: 800, y: top, width: 260, height: 30), silhouette: .island),
-            closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area(), physicalNotch: nil
+            cardMetrics: cardMetrics, area: area(), physicalNotch: nil
         )
     }
     // 226pt card plus the 20pt lyric strip.
@@ -520,7 +520,7 @@ private func dockArea(_ size: CGSize = external, bottom: CGFloat = 0, left: CGFl
             let pill = CGRect(x: pillX, y: pillY, width: 260, height: 42)
             let open = Geometry.expansion(
                 from: .init(frame: pill, silhouette: .notch(edge), edge: edge),
-                closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area(display), physicalNotch: notch
+                cardMetrics: cardMetrics, area: area(display), physicalNotch: notch
             )
             #expect(open.silhouette == .notch(edge))
             #expect(open.growth == .down)
@@ -534,7 +534,7 @@ private func dockArea(_ size: CGSize = external, bottom: CGFloat = 0, left: CGFl
     // A card from the top edge has left it, so it becomes a rounded card.
     let top = Geometry.expansion(
         from: .init(frame: CGRect(x: 275, y: 0, width: 272, height: 30), silhouette: .notch(.top), edge: .top),
-        closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area(display), physicalNotch: notch
+        cardMetrics: cardMetrics, area: area(display), physicalNotch: notch
     )
     #expect(top.silhouette == .island)
     #expect(top.cardFrame.minY == 32)
@@ -543,7 +543,7 @@ private func dockArea(_ size: CGSize = external, bottom: CGFloat = 0, left: CGFl
 @Test func tinyDisplaysOpenDownwards() {
     let open = Geometry.expansion(
         from: .init(frame: CGRect(x: 200, y: 150, width: 260, height: 30), silhouette: .island),
-        closedMetrics: pillMetrics, cardMetrics: cardMetrics,
+        cardMetrics: cardMetrics,
         area: area(CGSize(width: 800, height: 300)), physicalNotch: nil
     )
     #expect(open.growth == .down)
@@ -718,7 +718,7 @@ private func dockArea(_ size: CGSize = external, bottom: CGFloat = 0, left: CGFl
         for y in stride(from: CGFloat(-300), through: external.height + 300, by: 100) {
             let update = drag(x, y, mode: .island)
             let layout = Geometry.dragLayout(
-                update.placement, closedMetrics: pillMetrics, cardMetrics: cardMetrics,
+                update.placement, cardMetrics: cardMetrics,
                 area: area(), physicalNotch: nil, windowSize: windowSize
             )
             #expect(contains(CGRect(origin: .zero, size: external), layout.closed.frame))

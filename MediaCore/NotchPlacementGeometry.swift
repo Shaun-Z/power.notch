@@ -15,6 +15,9 @@ enum NotchEdge: String, CaseIterable, Codable, Sendable {
     case right
 
     var isVertical: Bool { self == .left || self == .right }
+
+    /// The part of `size` that runs along this edge.
+    func length(of size: CGSize) -> CGFloat { isVertical ? size.height : size.width }
 }
 
 /// The per-display shape choice. Off is stored separately as display visibility.
@@ -123,6 +126,8 @@ struct NotchDisplayArea: Equatable, Sendable {
     static let minimumDockThickness: CGFloat = 16
     /// How far a flat side goes over the Dock's edge, so that no gap shows between the two.
     static let dockOverlap: CGFloat = 3
+    /// The ears of a flat side on the Dock. They only widen the outline: the body stays where it is.
+    static let dockEar: CGFloat = 12
 
     /// The room between the Dock and a pill next to it, and between the Dock and a surface that floats above it.
     static let besideDockGap: CGFloat = 8
@@ -182,9 +187,12 @@ struct NotchDisplayArea: Equatable, Sendable {
 
     /// How a pill deals with the Dock on its edge, from where its center is along that edge.
     /// - Parameters:
-    ///   - length: the pill's length along the edge, ears included.
+    ///   - length: the pill's length along the edge next to the Dock, ears included.
+    ///   - dockLength: the same on the Dock, where the ears are longer.
     ///   - fuses: false for a pill that keeps its island outline everywhere.
-    func dockRest(center: CGPoint, length: CGFloat, fuses: Bool, previous: NotchDockRest?) -> NotchDockRest? {
+    func dockRest(
+        center: CGPoint, length: CGFloat, dockLength: CGFloat, fuses: Bool, previous: NotchDockRest?
+    ) -> NotchDockRest? {
         guard let dockEdge else { return nil }
         // Where the Dock ends is not known.
         guard let dock else { return .dock }
@@ -194,7 +202,7 @@ struct NotchDisplayArea: Equatable, Sendable {
         if position < start - margin || position > end + margin, let range = rangeBesideDock(at: position),
            range.upperBound - range.lowerBound >= length
         { return .beside }
-        return fuses && dock.straightLength < length ? .above : .dock
+        return fuses && dock.straightLength < dockLength ? .above : .dock
     }
 
     /// The room next to the Dock on the side of `position`.
@@ -315,6 +323,19 @@ struct NotchSurfaceMetrics: Equatable, Sendable {
 
     func verticalEar(for silhouette: NotchSilhouette) -> CGFloat {
         silhouette.edge?.isVertical == true ? sideEar : 0
+    }
+
+    /// An ear that takes up more than half the body's height would push the body out of its place.
+    static func dockEar(height: CGFloat) -> CGFloat { min(NotchDisplayArea.dockEar, max(0, height / 2)) }
+
+    /// The same surface with the ears it has on the Dock.
+    var onDock: NotchSurfaceMetrics {
+        let ear = Self.dockEar(height: islandSize.height)
+        return NotchSurfaceMetrics(
+            islandSize: islandSize,
+            notchSize: CGSize(width: notchSize.width + 2 * (ear - sideEar), height: notchSize.height),
+            sideEar: ear
+        )
     }
 }
 
@@ -593,9 +614,11 @@ enum NotchPlacementGeometry {
         center: CGPoint, previous: NotchDockRest?, mode: NotchDisplayMode, metrics: NotchSurfaceMetrics, area: NotchDisplayArea
     ) -> NotchDockRest? {
         guard let edge = area.dockEdge else { return nil }
-        let size = metrics.outerSize(for: mode == .island ? .island : .notch(edge))
+        let silhouette = mode == .island ? NotchSilhouette.island : .notch(edge)
         return area.dockRest(
-            center: center, length: edge.isVertical ? size.height : size.width, fuses: mode != .island, previous: previous
+            center: center, length: edge.length(of: metrics.outerSize(for: silhouette)),
+            dockLength: edge.length(of: metrics.onDock.outerSize(for: silhouette)),
+            fuses: mode != .island, previous: previous
         )
     }
 
@@ -621,6 +644,7 @@ enum NotchPlacementGeometry {
             )
         }
         let silhouette = NotchSilhouette.resolve(isAtOrigin: false, attachedEdge: edge, mode: mode)
+        let metrics = isOnDockEdge && rest == .dock ? metrics.onDock : metrics
         let size = metrics.outerSize(for: silhouette)
         let bounds = resting.bounds(for: silhouette)
         var frame = frame(center: center, size: size, edge: edge, in: bounds)
@@ -782,19 +806,20 @@ enum NotchPlacementGeometry {
     /// Places the open card for a pill that is not at the origin.
     static func expansion(
         from closed: NotchClosedPlacement,
-        closedMetrics: NotchSurfaceMetrics,
         cardMetrics: NotchSurfaceMetrics,
         area: NotchDisplayArea,
         physicalNotch: CGRect?
     ) -> NotchExpansion {
         let pillCenter = CGPoint(x: closed.frame.midX, y: closed.frame.midY)
         var silhouette = closed.silhouette
+        // The outline without a flat side is the same on and off the Dock.
+        let cardMetrics = closed.dockRest == .dock ? cardMetrics.onDock : cardMetrics
         var cardArea = area.resting(closed.dockRest == .dock ? .dock : nil, center: pillCenter)
         if let rest = closed.dockRest, let edge = area.dockEdge, rest != .dock || area.dock != nil {
             let resting = area.resting(rest, center: pillCenter)
             let size = cardMetrics.outerSize(for: .notch(edge))
             let room = resting.limit.map { $0.range.upperBound - $0.range.lowerBound } ?? 0
-            if silhouette.edge != nil, rest != .above, (edge.isVertical ? size.height : size.width) <= room {
+            if silhouette.edge != nil, rest != .above, edge.length(of: size) <= room {
                 cardArea = resting
             } else if silhouette.edge != nil || rest == .above {
                 // The card is longer than the Dock, or than the room next to it: it floats above the Dock.
@@ -805,7 +830,7 @@ enum NotchPlacementGeometry {
         let bounds = cardArea.bounds(for: silhouette)
         let placed = expansion(
             silhouette: silhouette,
-            pill: closed.frame.insetBy(dx: 0, dy: closedMetrics.verticalEar(for: closed.silhouette)),
+            pill: closed.bodyFrame,
             cardMetrics: cardMetrics,
             bounds: bounds
         )
@@ -817,7 +842,7 @@ enum NotchPlacementGeometry {
             // On the left and right edges the card moves down along its edge and stays attached.
             return expansion(
                 silhouette: silhouette,
-                pill: closed.frame.insetBy(dx: 0, dy: closedMetrics.verticalEar(for: closed.silhouette)),
+                pill: closed.bodyFrame,
                 cardMetrics: cardMetrics,
                 bounds: below
             )
@@ -913,7 +938,7 @@ enum NotchPlacementGeometry {
             record: record, mode: mode, metrics: closedMetrics, area: area, physicalNotch: physicalNotch
         ) else { return nil }
         let open = expansion(
-            from: closed, closedMetrics: closedMetrics, cardMetrics: cardMetrics,
+            from: closed, cardMetrics: cardMetrics,
             area: area, physicalNotch: physicalNotch
         )
         return NotchWindowLayout(
@@ -975,7 +1000,6 @@ enum NotchPlacementGeometry {
     /// The layout while the pill follows the pointer.
     static func dragLayout(
         _ placement: NotchClosedPlacement,
-        closedMetrics: NotchSurfaceMetrics,
         cardMetrics: NotchSurfaceMetrics,
         area: NotchDisplayArea,
         physicalNotch: CGRect?,
@@ -984,7 +1008,7 @@ enum NotchPlacementGeometry {
         NotchWindowLayout(
             closed: placement,
             open: expansion(
-                from: placement, closedMetrics: closedMetrics, cardMetrics: cardMetrics,
+                from: placement, cardMetrics: cardMetrics,
                 area: area, physicalNotch: physicalNotch
             ),
             windowFrame: dragWindowFrame(pill: placement.frame, windowSize: windowSize),

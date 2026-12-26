@@ -499,7 +499,7 @@ class BoringViewModel: NSObject, ObservableObject {
         // Following the pointer must not lag behind it; only the magnet animates.
         apply(
             update.anchor == .origin ? nil : NotchPlacementGeometry.dragLayout(
-                update.placement, closedMetrics: metrics.closed, cardMetrics: metrics.card,
+                update.placement, cardMetrics: metrics.card,
                 area: area, physicalNotch: screen.localPhysicalNotchRect, windowSize: windowSize
             ),
             animated: jumped

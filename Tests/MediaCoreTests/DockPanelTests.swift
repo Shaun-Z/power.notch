@@ -131,7 +131,7 @@ private func closed(
 }
 
 private func opened(_ closed: NotchClosedPlacement, _ area: NotchDisplayArea) -> NotchExpansion {
-    Geometry.expansion(from: closed, closedMetrics: pill, cardMetrics: card, area: area, physicalNotch: nil)
+    Geometry.expansion(from: closed, cardMetrics: card, area: area, physicalNotch: nil)
 }
 
 private let origin = NotchClosedPlacement(
@@ -326,4 +326,42 @@ private let origin = NotchClosedPlacement(
 @Test func recordsFromBeforeTheHintStillLoad() throws {
     let old = Data(#"{"x":0.25,"y":1,"attachedEdge":"bottom"}"#.utf8)
     #expect(try JSONDecoder().decode(NotchPlacementRecord.self, from: old) == .init(x: 0.25, y: 1, attachedEdge: .bottom))
+}
+
+// MARK: - Ears on the Dock
+
+@Test(arguments: dockEdges) func theDocksLongerEarsLeaveTheBodyInPlace(edge: NotchEdge) throws {
+    let middle = axis(edge) / 2
+    // The outline is the same whether or not the Dock's ends are known.
+    for isKnown in [true, false] {
+        let dock = try area(edge, from: 20, to: axis(edge) - 20, isKnown: isKnown)
+        let plain = NotchDisplayArea(size: large, insets: dock.insets, flatSideOverlap: NotchDisplayArea.dockOverlap)
+        let placed = try closed(middle, on: edge, dock)
+        #expect(placed == (try closed(middle, on: edge, plain)))
+        let (_, range) = measure(placed.frame, on: edge)
+        let body = edge.length(of: pill.islandSize)
+        #expect(range.upperBound - range.lowerBound == body + 24)
+        #expect(abs((range.lowerBound + range.upperBound) / 2 - middle) < 0.01)
+        #expect(placed.sideEar == (edge.isVertical ? 12 : 0))
+        if edge.isVertical { #expect(placed.bodyFrame.height == pill.islandSize.height) }
+
+        let open = opened(placed, dock)
+        #expect(edge.length(of: open.cardFrame.size) == edge.length(of: card.islandSize) + 24)
+        #expect(open.bodyFrame.size.height == card.islandSize.height)
+    }
+}
+
+@Test func onlyAFlatSideOnTheDockHasTheLongerEars() throws {
+    let area = try area(.bottom, from: 600, to: 1500)
+    #expect(try closed(200, on: .bottom, area).frame.width == pill.notchSize.width)
+    #expect(try closed(900, on: .left, area).sideEar == pill.sideEar)
+    #expect(try closed(1000, on: .bottom, area, mode: .island).frame.size == pill.islandSize)
+    #expect(try closed(1000, on: .bottom, area).frame.width == pill.notchSize.width + 12)
+}
+
+@Test func earsNeverTakeMoreThanHalfOfALowPill() {
+    #expect(NotchSurfaceMetrics.dockEar(height: 30) == 12)
+    #expect(NotchSurfaceMetrics.dockEar(height: 226) == 12)
+    #expect(NotchSurfaceMetrics.dockEar(height: 18) == 9)
+    #expect(NotchSurfaceMetrics.dockEar(height: 0) == 0)
 }
