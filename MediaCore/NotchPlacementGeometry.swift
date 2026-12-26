@@ -171,6 +171,8 @@ struct NotchClosedPlacement: Equatable, Sendable {
     /// The complete visible outline, ears included.
     var frame: CGRect
     var silhouette: NotchSilhouette
+    /// The edge the pill rests on. An island can rest on an edge too, without changing its outline.
+    var edge: NotchEdge?
 }
 
 /// What a drag currently holds on to.
@@ -198,6 +200,41 @@ struct NotchExpansion: Equatable, Sendable {
     var growth: Growth
     /// The strip next to the card that shows lyrics on tabs other than Home.
     var accessoryFrame: CGRect
+}
+
+/// Everything needed to draw a notch that is not at the origin.
+struct NotchWindowLayout: Equatable, Sendable {
+    var closed: NotchClosedPlacement
+    var open: NotchExpansion
+    /// Shared by the closed and open states.
+    var windowFrame: CGRect
+
+    /// The file drop region in the window's own coordinates.
+    var localDropRegion: CGRect {
+        closed.frame
+            .insetBy(dx: -NotchPlacementGeometry.dropRegionPadding, dy: -NotchPlacementGeometry.dropRegionPadding)
+            .intersection(windowFrame)
+            .offsetBy(dx: -windowFrame.minX, dy: -windowFrame.minY)
+    }
+
+    /// The side of the surface that stays in place while its width changes. `nil` is its center.
+    var horizontalPin: NotchEdge? { closed.edge?.isVertical == true ? closed.edge : nil }
+
+    /// The point of the surface that keeps its place while content grows away from it.
+    func surfacePin(isOpen: Bool) -> CGPoint { pin(of: isOpen ? open.cardFrame : closed.frame) }
+
+    /// The same point of the window. Content aligned to it has to move by `surfacePin - windowPin`.
+    var windowPin: CGPoint { pin(of: windowFrame) }
+
+    private func pin(of rect: CGRect) -> CGPoint {
+        let x: CGFloat
+        switch horizontalPin {
+        case .left: x = rect.minX
+        case .right: x = rect.maxX
+        default: x = rect.midX
+        }
+        return CGPoint(x: x, y: open.growth == .down ? rect.minY : rect.maxY)
+    }
 }
 
 enum NotchPlacementGeometry {
@@ -302,7 +339,8 @@ enum NotchPlacementGeometry {
         let silhouette = NotchSilhouette.resolve(isAtOrigin: false, attachedEdge: edge, mode: mode)
         let placement = NotchClosedPlacement(
             frame: frame(center: center, size: metrics.outerSize(for: silhouette), edge: edge, in: bounds),
-            silhouette: silhouette
+            silhouette: silhouette,
+            edge: edge
         )
         guard let physicalNotch, overlaps(placement.frame, physicalNotch) else { return placement }
         return avoiding(physicalNotch, placement: placement, edge: edge, metrics: metrics, bounds: bounds)
@@ -331,6 +369,7 @@ enum NotchPlacementGeometry {
                 result.silhouette = .island
                 result.frame = CGRect(x: frame.midX - size.width / 2, y: frame.minY, width: size.width, height: size.height)
             }
+            result.edge = nil
         }
         result.frame.origin.y = physicalNotch.maxY
         result.frame = clamp(result.frame, to: bounds)
@@ -384,7 +423,8 @@ enum NotchPlacementGeometry {
         return NotchDragUpdate(
             placement: NotchClosedPlacement(
                 frame: frame(center: center, size: metrics.outerSize(for: silhouette), edge: edge, in: bounds),
-                silhouette: silhouette
+                silhouette: silhouette,
+                edge: edge
             ),
             anchor: edge.map(NotchDragAnchor.edge) ?? .free
         )
@@ -498,6 +538,32 @@ enum NotchPlacementGeometry {
                 width: max(0, body.width - 2 * accessoryHorizontalInset),
                 height: accessoryHeight
             )
+        )
+    }
+
+    // MARK: Complete layout
+
+    /// The closed pill, its open card and the window around both, or `nil` at the origin.
+    static func windowLayout(
+        record: NotchPlacementRecord?,
+        mode: NotchDisplayMode,
+        closedMetrics: NotchSurfaceMetrics,
+        cardMetrics: NotchSurfaceMetrics,
+        area: NotchDisplayArea,
+        physicalNotch: CGRect?,
+        windowMargin: CGSize
+    ) -> NotchWindowLayout? {
+        guard let closed = closedPlacement(
+            record: record, mode: mode, metrics: closedMetrics, area: area, physicalNotch: physicalNotch
+        ) else { return nil }
+        let open = expansion(
+            from: closed, closedMetrics: closedMetrics, cardMetrics: cardMetrics,
+            area: area, physicalNotch: physicalNotch
+        )
+        return NotchWindowLayout(
+            closed: closed,
+            open: open,
+            windowFrame: windowFrame(pill: closed.frame, expansion: open, margin: windowMargin, displaySize: area.size)
         )
     }
 

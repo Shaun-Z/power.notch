@@ -29,7 +29,7 @@ final class DragDetector {
     private var isContentDragging: Bool = false
     private var hasEnteredNotchRegion: Bool = false
 
-    private let notchRegion: CGRect
+    var notchRegion: CGRect
     private let dragPasteboard = NSPasteboard(name: .drag)
 
     init(notchRegion: CGRect) {

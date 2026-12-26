@@ -25,6 +25,10 @@ let windowSize: CGSize = .init(
     width: openNotchSize.width + openNotchEarMaxInset * 2 + rimGlowHorizontalPadding * 2,
     height: openNotchSize.height + shadowPadding + dynamicIslandMaxVerticalOffset
 )
+/// Room around a moved notch and its card for shadows and rim halos.
+let movedWindowMargin: CGSize = .init(width: rimGlowHorizontalPadding, height: shadowPadding)
+/// Closed notch width on displays without a hardware notch.
+let defaultClosedNotchWidth: CGFloat = 185
 let cornerRadiusInsets: (opened: (top: CGFloat, bottom: CGFloat), closed: (top: CGFloat, bottom: CGFloat)) = (opened: (top: 19, bottom: 24), closed: (top: 6, bottom: 14))
 
 enum MusicPlayerImageSizes {
@@ -44,6 +48,25 @@ enum MusicPlayerImageSizes {
     }
     
     return nil
+}
+
+/// Converts between AppKit's global coordinates and display-local ones (top-left origin, y down), which
+/// `NotchPlacementGeometry` uses.
+extension NSScreen {
+    func globalRect(fromLocal rect: CGRect) -> CGRect {
+        CGRect(x: frame.minX + rect.minX, y: frame.maxY - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    func localPoint(fromGlobal point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y)
+    }
+
+    /// The hardware notch in display-local coordinates.
+    @MainActor var localPhysicalNotchRect: CGRect? {
+        guard let size = getPhysicalNotchSize(screenUUID: displayUUID) else { return nil }
+        let x = auxiliaryTopLeftArea?.width ?? (frame.width - size.width) / 2
+        return CGRect(origin: CGPoint(x: x, y: 0), size: size)
+    }
 }
 
 /// Returns the physical hardware notch dimensions in points for the specified display
@@ -75,7 +98,7 @@ enum MusicPlayerImageSizes {
 
 @MainActor func getClosedNotchSize(screenUUID: String? = nil) -> CGSize {
     var notchHeight: CGFloat = 32
-    var notchWidth: CGFloat = 185
+    var notchWidth = defaultClosedNotchWidth
 
     var selectedScreen = NSScreen.main
 

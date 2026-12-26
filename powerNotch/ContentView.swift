@@ -117,12 +117,20 @@ struct ContentView: View {
         return false
     }
 
-    private var usesDynamicIsland: Bool {
+    /// The display's shape setting, whatever shape the notch has right now.
+    private var isSetToDynamicIsland: Bool {
         DisplayNotchSettings.usesDynamicIsland(
             forUUID: vm.screenUUID,
             overrides: displayDynamicIslandShape,
             defaultEnabled: dynamicIslandShape
         )
+    }
+
+    private var usesDynamicIsland: Bool {
+        if let layout = vm.windowLayout {
+            return (vm.notchState == .open ? layout.open.silhouette : layout.closed.silhouette) == .island
+        }
+        return isSetToDynamicIsland
     }
 
     private var isDynamicIslandActive: Bool {
@@ -137,7 +145,7 @@ struct ContentView: View {
     }
 
     private var currentDynamicIslandTuning: DisplayDynamicIslandTuning {
-        guard let uuid = vm.screenUUID else { return DisplayDynamicIslandTuning() }
+        guard isSetToDynamicIsland, let uuid = vm.screenUUID else { return DisplayDynamicIslandTuning() }
         return displayDynamicIslandTuning[uuid] ?? DisplayDynamicIslandTuning()
     }
 
@@ -150,7 +158,7 @@ struct ContentView: View {
     /// Effective vertical offset (pt) from the screen's top edge for the Dynamic Island,
     /// combining the display's default clearance with any Developer Options per-display offset.
     private var effectiveDynamicIslandTopOffset: CGFloat {
-        guard isDynamicIslandActive else { return 0 }
+        guard isDynamicIslandActive, !vm.isMoved else { return 0 }
         guard vm.notchState == .open || vm.effectiveClosedNotchHeight > 0 else { return 0 }
         return defaultDynamicIslandTopInset + CGFloat(currentDynamicIslandTuning.verticalOffset)
     }
@@ -275,7 +283,10 @@ struct ContentView: View {
     /// top meniscus ears so the inner 640pt card body and all child elements sit at identical
     /// screen coordinates in both Dynamic Island and Non-Dynamic Island modes.
     private var openOuterEarWidth: CGFloat {
-        guard !usesDynamicIsland else { return 0 }
+        usesDynamicIsland ? 0 : openNotchEar
+    }
+
+    private var openNotchEar: CGFloat {
         guard Defaults[.cornerRadiusScaling] else { return cornerRadiusInsets.closed.top }
         return liquidGlassNotch ? openNotchEarMaxInset : cornerRadiusInsets.opened.top
     }
@@ -452,6 +463,50 @@ struct ContentView: View {
                 + (closedHorizontalPadding + lyricsOnlyCapClearance) * 2
         }
         return closedIdleInnerWidth + closedHorizontalPadding * 2
+    }
+
+    /// True when the notch has no room below it, so that content grows upwards from its lower side.
+    private var growsUp: Bool { vm.windowLayout?.open.growth == .up }
+
+    /// The part of the surface that keeps its place while its size changes.
+    private var surfaceAlignment: Alignment {
+        let horizontal: HorizontalAlignment
+        switch vm.windowLayout?.horizontalPin {
+        case .left: horizontal = .leading
+        case .right: horizontal = .trailing
+        default: horizontal = .center
+        }
+        return Alignment(horizontal: horizontal, vertical: growsUp ? .bottom : .top)
+    }
+
+    /// The sizes a moved notch is placed with. Overlays size themselves, so theirs is an upper estimate.
+    private var placementMetrics: NotchLayoutMetrics {
+        var width = closedAnimatedWidth
+        if isShowingSpecialClosedOverlay {
+            width = max(width, computedChinWidth)
+            if coordinator.sneakPeek.show && Defaults[.inlineHUD] {
+                width = max(width, vm.closedNotchSize.width + 240)
+            }
+        }
+        let ear = cornerRadiusInsets.closed.top
+        return NotchLayoutMetrics(
+            closed: NotchSurfaceMetrics(
+                islandSize: CGSize(width: width, height: closedVisualHeight),
+                notchSize: CGSize(width: width + 2 * ear, height: closedVisualHeight),
+                sideEar: ear
+            ),
+            card: NotchSurfaceMetrics(
+                islandSize: openNotchSize,
+                notchSize: CGSize(width: openNotchSize.width + 2 * openNotchEar, height: openNotchSize.height),
+                sideEar: openNotchEar
+            )
+        )
+    }
+
+    /// The card opens from where the closed notch is, so its place stays fixed until it closes again.
+    private func updatePlacementMetrics() {
+        guard vm.notchState == .closed, vm.effectiveClosedNotchHeight > 0, gestureProgress == 0 else { return }
+        vm.updateSurfaceMetrics(placementMetrics)
     }
 
     /// Extra room on each side of the Dynamic Island's lyrics-only capsule, so scrolling lyrics stay clear
@@ -746,8 +801,19 @@ struct ContentView: View {
                 }
             }
         }
-        .padding(.bottom, 8)
-        .frame(maxWidth: windowSize.width, maxHeight: windowSize.height, alignment: .top)
+        .padding(.bottom, growsUp ? 0 : 8)
+        .offset(vm.surfaceOffset)
+        .animation(
+            vm.notchState == .open ? NotchLyricMotion.openAnimation : NotchLyricMotion.closeAnimation,
+            value: vm.surfaceOffset
+        )
+        // The window jumps to its new frame, and this part of the offset has to jump with it.
+        .animation(nil) { $0.offset(x: -vm.windowOffset.width, y: -vm.windowOffset.height) }
+        .frame(
+            maxWidth: vm.windowLayout?.windowFrame.width ?? windowSize.width,
+            maxHeight: vm.windowLayout?.windowFrame.height ?? windowSize.height,
+            alignment: surfaceAlignment
+        )
         .overlayPreferenceValue(NotchLyricAnchorKey.self) { anchors in
             let activeLyrics = hasActiveMusicLyrics
             let showClosedLyrics = shouldShowClosedLyricsBelowNotch || shouldShowClosedLyricsInNotch
@@ -842,7 +908,9 @@ struct ContentView: View {
         }
         .onChange(of: vm.notchState) { _, newState in
             handleAIUsageNotchStateChange(newState)
+            updatePlacementMetrics()
         }
+        .onChange(of: placementMetrics, initial: true) { updatePlacementMetrics() }
         .onChange(of: coordinator.currentView) { _, newView in
             guard vm.notchState == .open else { return }
             settledAIUsageOpenTab = newView
@@ -1250,8 +1318,9 @@ struct ContentView: View {
     @ViewBuilder
     var dragDetector: some View {
         if Defaults[.boringShelf] && vm.notchState == .closed && !coordinator.isScreenLocked {
+            let region = vm.windowLayout?.localDropRegion
             Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: region?.width ?? .infinity, maxHeight: region?.height ?? .infinity)
                 .contentShape(Rectangle())
         .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
             guard !coordinator.isScreenLocked else { return false }
@@ -1259,6 +1328,9 @@ struct ContentView: View {
             ShelfStateViewModel.shared.load(providers)
             return true
         }
+        // A moved notch only takes files near itself; the rest of the window covers other apps.
+        .offset(x: region?.minX ?? 0, y: region?.minY ?? 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: region == nil ? .center : .topLeading)
         } else {
             EmptyView()
         }
@@ -1280,7 +1352,8 @@ struct ContentView: View {
             : max(0, vm.closedNotchSize.width - cornerRadiusInsets.closed.top)
         let centerHalfWidth = centerWidth / 2
         let centerShiftX: CGFloat = (closedAIUsageBalancedLeftWidth - closedAIUsageEffectiveRightWidth) / 2
-        let offsetFromCenter = mouseLocation.x - (screenFrame.midX + centerShiftX)
+        let notchCenterX = screenFrame.minX + (vm.windowLayout?.closed.frame.midX ?? screenFrame.width / 2)
+        let offsetFromCenter = mouseLocation.x - (notchCenterX + centerShiftX)
 
         if offsetFromCenter < -centerHalfWidth {
             return isShowingAIUsageClosedLiveActivity ? .aiUsage : .home
@@ -1330,6 +1403,7 @@ struct ContentView: View {
             // AppKit synthesizes a spurious mouseExited (onHover(false)) whenever SkyLight
             // hides the hardware cursor inside the open notch's dark transition zone.
             if vm.notchState == .open && (SkyLightCursorController.shared.isHidden || vm.isMouseHovering()) {
+                if vm.isMoved { closeAfterLeavingHoverRegion() }
                 return
             }
 
@@ -1350,6 +1424,18 @@ struct ContentView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// The card of a moved notch need not cover the closed notch it opened from. While the pointer is
+    /// only over that area there is no further hover event, so watch the pointer until it leaves.
+    private func closeAfterLeavingHoverRegion() {
+        hoverTask = Task { @MainActor in
+            while vm.isMouseHovering() {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, vm.notchState == .open else { return }
+            }
+            handleHover(false)
         }
     }
 

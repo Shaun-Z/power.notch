@@ -109,7 +109,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.isScreenLocked = true
         coordinator.currentView = .home
         closeNotchTask?.cancel()
-        viewModels.values.forEach { $0.close() }
+        viewModels.values.forEach {
+            $0.close()
+            $0.refreshPlacement()
+        }
         WebcamManager.shared.stopSession()
         SettingsWindowController.shared.closeWindow()
         cleanupDragDetectors()
@@ -124,6 +127,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func onScreenUnlocked(_ notification: Notification) {
         isScreenLocked = false
         coordinator.isScreenLocked = false
+        viewModels.values.forEach { $0.refreshPlacement() }
         setupDragDetectors()
         if !Defaults[.showOnLockScreen] {
             adjustWindowPosition(changeAlpha: true)
@@ -199,18 +203,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupDragDetectorForScreen(_ screen: NSScreen) {
         guard let uuid = screen.displayUUID else { return }
         
-        let screenFrame = screen.frame
-        let notchHeight = openNotchSize.height
-        let notchWidth = openNotchSize.width
-        
-        // Create notch region at the top-center of the screen where an open notch would occupy
-        let notchRegion = CGRect(
-            x: screenFrame.midX - notchWidth / 2,
-            y: screenFrame.maxY - notchHeight,
-            width: notchWidth,
-            height: notchHeight
-        )
-        
+        // At the origin this is where an open notch would be; elsewhere it hugs the closed notch.
+        let notchRegion = viewModels[uuid]?.dropRegion(on: screen)
+            ?? screen.globalRect(fromLocal: NotchPlacementGeometry.dropRegion(
+                pill: nil, displaySize: screen.frame.size, openSize: openNotchSize
+            ))
+
         let detector = DragDetector(notchRegion: notchRegion)
         
         detector.onDragEntersNotchRegion = { [weak self] in
@@ -248,6 +246,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 .environmentObject(viewModel)
         )
 
+        viewModel.onWindowLayoutChange = { [weak self, weak window, weak viewModel] in
+            guard let self, let window, let viewModel,
+                  let uuid = viewModel.screenUUID,
+                  let screen = NSScreen.screen(withUUID: uuid)
+            else { return }
+            self.positionWindow(window, on: screen, with: viewModel)
+            self.dragDetectors[uuid]?.notchRegion = viewModel.dropRegion(on: screen)
+        }
+
         window.orderFrontRegardless()
         NotchSpaceManager.shared.notchSpace.windows.insert(window)
 
@@ -269,17 +276,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
-    private func positionWindow(_ window: NSWindow, on screen: NSScreen, changeAlpha: Bool = false) {
+    private func positionWindow(
+        _ window: NSWindow, on screen: NSScreen, with viewModel: BoringViewModel, changeAlpha: Bool = false
+    ) {
         if changeAlpha {
             window.alphaValue = 0
         }
 
-        let screenFrame = screen.frame
-        window.setFrameOrigin(
-            NSPoint(
-                x: screenFrame.origin.x + (screenFrame.width / 2) - window.frame.width / 2,
-                y: screenFrame.origin.y + screenFrame.height - window.frame.height
-            ))
+        window.setFrame(viewModel.windowFrame(on: screen), display: false)
         window.alphaValue = 1
     }
 
@@ -479,7 +483,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
             if let window = windows[uuid], let viewModel = viewModels[uuid] {
-                positionWindow(window, on: screen, changeAlpha: isNewWindow && changeAlpha)
+                viewModel.refreshPlacement()
+                positionWindow(window, on: screen, with: viewModel, changeAlpha: isNewWindow && changeAlpha)
+                dragDetectors[uuid]?.notchRegion = viewModel.dropRegion(on: screen)
 
                 if viewModel.notchState == .closed {
                     viewModel.close()

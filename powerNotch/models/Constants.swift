@@ -57,6 +57,8 @@ struct DisplayDynamicIslandTuning: Codable, Equatable, Defaults.Serializable {
     }
 }
 
+extension NotchPlacementRecord: Defaults.Serializable {}
+
 @MainActor
 enum DisplayNotchSettings {
     static let verticalOffsetRange: ClosedRange<Double> = -12...24
@@ -341,6 +343,8 @@ extension Defaults.Keys {
     // MARK: General
     static let menubarIcon = Key<Bool>("menubarIcon", default: true)
     static let displayNotchVisibility = Key<[String: Bool]>("displayNotchVisibility", default: [:])
+    /// Where the user moved the notch, by display UUID. A display without a record shows it at the origin.
+    static let displayNotchPlacement = Key<[String: NotchPlacementRecord]>("displayNotchPlacement", default: [:])
     static let releaseName = Key<String>("releaseName", default: "Thunder⚡️")
     
     // MARK: Behavior

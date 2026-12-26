@@ -9,6 +9,29 @@ import Combine
 import Defaults
 import SwiftUI
 
+/// The surface sizes `ContentView` lays out, for placing a moved notch.
+struct NotchLayoutMetrics: Equatable {
+    var closed: NotchSurfaceMetrics
+    var card: NotchSurfaceMetrics
+
+    init(closed: NotchSurfaceMetrics, card: NotchSurfaceMetrics) {
+        self.closed = closed
+        self.card = card
+    }
+
+    /// Used until the view reports its sizes.
+    init(fallbackClosedSize size: CGSize) {
+        self.init(
+            closed: .init(islandSize: size, notchSize: size, sideEar: cornerRadiusInsets.closed.top),
+            card: .init(
+                islandSize: openNotchSize,
+                notchSize: CGSize(width: openNotchSize.width + 2 * openNotchEarMaxInset, height: openNotchSize.height),
+                sideEar: openNotchEarMaxInset
+            )
+        )
+    }
+}
+
 class BoringViewModel: NSObject, ObservableObject {
     @ObservedObject var coordinator = BoringViewCoordinator.shared
     @ObservedObject var detector = FullscreenMediaDetector.shared
@@ -39,6 +62,15 @@ class BoringViewModel: NSObject, ObservableObject {
     @Published var closedNotchSize: CGSize = getClosedNotchSize()
     @Published var physicalNotchSize: CGSize? = getPhysicalNotchSize()
     
+    /// Set while the notch is somewhere else than its original place at the top center.
+    @Published private(set) var windowLayout: NotchWindowLayout?
+    /// Called after `windowLayout` changed, in the same run loop turn, so that the window and its
+    /// content move in one frame.
+    var onWindowLayoutChange: (() -> Void)?
+    private var surfaceMetrics: NotchLayoutMetrics?
+
+    var isMoved: Bool { windowLayout != nil }
+
     let webcamManager = WebcamManager.shared
     @Published var isCameraExpanded: Bool = false
     @Published var isRequestingAuthorization: Bool = false
@@ -61,6 +93,12 @@ class BoringViewModel: NSObject, ObservableObject {
         notchSize = getClosedNotchSize(screenUUID: screenUUID)
         closedNotchSize = notchSize
         physicalNotchSize = getPhysicalNotchSize(screenUUID: screenUUID)
+        refreshPlacement()
+
+        Defaults.publisher(.displayNotchPlacement, options: [])
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refreshPlacement() }
+            .store(in: &cancellables)
 
         Publishers.CombineLatest3($dropZoneTargeting, $dragDetectorTargeting, $generalDropTargeting)
             .map { shelf, drag, general in
@@ -122,7 +160,9 @@ class BoringViewModel: NSObject, ObservableObject {
     // Computed property for effective notch height
     var effectiveClosedNotchHeight: CGFloat {
         let currentScreen = screenUUID.flatMap { NSScreen.screen(withUUID: $0) }
-        let noNotchAndFullscreen = hideOnClosed && (currentScreen?.safeAreaInsets.top ?? 0 <= 0 || currentScreen == nil)
+        // A moved notch leaves no shell behind, whatever hardware the display has.
+        let noNotchAndFullscreen = hideOnClosed
+            && (isMoved || currentScreen?.safeAreaInsets.top ?? 0 <= 0 || currentScreen == nil)
         return noNotchAndFullscreen ? 0 : closedNotchSize.height
     }
 
@@ -135,7 +175,7 @@ class BoringViewModel: NSObject, ObservableObject {
             return 0
         }
 
-        if notchState == .open { return 0 }
+        if notchState == .open || isMoved { return 0 }
 
         let menuBarHeight = currentScreen.frame.maxY - currentScreen.visibleFrame.maxY
         let currentHeight = effectiveClosedNotchHeight
@@ -193,7 +233,93 @@ class BoringViewModel: NSObject, ObservableObject {
         }
     }
     
+    // MARK: - Placement
+
+    /// Sizes for the display's current state. A moved notch behaves as if the display had no hardware notch.
+    private func currentClosedNotchSize() -> CGSize {
+        var size = getClosedNotchSize(screenUUID: screenUUID)
+        if isMoved { size.width = defaultClosedNotchWidth }
+        return size
+    }
+
+    private func currentPhysicalNotchSize() -> CGSize? {
+        isMoved ? nil : getPhysicalNotchSize(screenUUID: screenUUID)
+    }
+
+    func updateSurfaceMetrics(_ metrics: NotchLayoutMetrics) {
+        guard surfaceMetrics != metrics else { return }
+        surfaceMetrics = metrics
+        refreshPlacement()
+    }
+
+    /// Recomputes where the notch belongs from the stored record, the current sizes and the display.
+    func refreshPlacement() {
+        let layout = currentWindowLayout()
+        guard layout != windowLayout else { return }
+        let wasMoved = isMoved
+        windowLayout = layout
+        if isMoved != wasMoved {
+            closedNotchSize = currentClosedNotchSize()
+            physicalNotchSize = currentPhysicalNotchSize()
+            if notchState == .closed { notchSize = closedNotchSize }
+        }
+        onWindowLayoutChange?()
+    }
+
+    private func currentWindowLayout() -> NotchWindowLayout? {
+        // The lock screen always shows the notch at the origin: elsewhere it could cover the password field.
+        guard !coordinator.isScreenLocked,
+              let uuid = screenUUID,
+              let record = Defaults[.displayNotchPlacement][uuid],
+              let screen = NSScreen.screen(withUUID: uuid)
+        else { return nil }
+        let metrics = surfaceMetrics ?? NotchLayoutMetrics(
+            fallbackClosedSize: CGSize(
+                width: defaultClosedNotchWidth, height: getClosedNotchSize(screenUUID: uuid).height
+            )
+        )
+        return NotchPlacementGeometry.windowLayout(
+            record: record,
+            mode: .island,
+            closedMetrics: metrics.closed,
+            cardMetrics: metrics.card,
+            area: NotchDisplayArea(size: screen.frame.size),
+            physicalNotch: screen.localPhysicalNotchRect,
+            windowMargin: movedWindowMargin
+        )
+    }
+
+    /// The window's frame in global coordinates.
+    func windowFrame(on screen: NSScreen) -> CGRect {
+        screen.globalRect(fromLocal: windowLayout?.windowFrame
+            ?? NotchPlacementGeometry.originFrame(displaySize: screen.frame.size, surfaceSize: windowSize))
+    }
+
+    /// Where a file drag opens the notch, in global coordinates.
+    func dropRegion(on screen: NSScreen) -> CGRect {
+        screen.globalRect(fromLocal: NotchPlacementGeometry.dropRegion(
+            pill: windowLayout?.closed.frame, displaySize: screen.frame.size, openSize: openNotchSize
+        ))
+    }
+
+    /// How far the surface is from the top center of the display.
+    var surfaceOffset: CGSize { offset(windowLayout?.surfacePin(isOpen: notchState == .open)) }
+
+    /// How far the window is from the top center of the display.
+    var windowOffset: CGSize { offset(windowLayout?.windowPin) }
+
+    private func offset(_ pin: CGPoint?) -> CGSize {
+        guard let pin, let screen = screenUUID.flatMap({ NSScreen.screen(withUUID: $0) }) else { return .zero }
+        return CGSize(width: pin.x - screen.frame.width / 2, height: pin.y)
+    }
+
     func isMouseHovering(position: NSPoint = NSEvent.mouseLocation) -> Bool {
+        if let layout = windowLayout, let screen = screenUUID.flatMap({ NSScreen.screen(withUUID: $0) }) {
+            return NotchPlacementGeometry.isInsideHoverRegion(
+                screen.localPoint(fromGlobal: position), pill: layout.closed.frame, card: layout.open.cardFrame
+            )
+        }
+
         let screenFrame = getScreenFrame(screenUUID)
         if let frame = screenFrame {
             var topOffset: CGFloat = 0
@@ -216,7 +342,7 @@ class BoringViewModel: NSObject, ObservableObject {
     }
 
     func open() {
-        self.physicalNotchSize = getPhysicalNotchSize(screenUUID: self.screenUUID)
+        self.physicalNotchSize = currentPhysicalNotchSize()
         self.notchSize = openNotchSize
         self.notchState = .open
         
@@ -230,9 +356,9 @@ class BoringViewModel: NSObject, ObservableObject {
             return
         }
 
-        self.notchSize = getClosedNotchSize(screenUUID: self.screenUUID)
+        self.notchSize = currentClosedNotchSize()
         self.closedNotchSize = self.notchSize
-        self.physicalNotchSize = getPhysicalNotchSize(screenUUID: self.screenUUID)
+        self.physicalNotchSize = currentPhysicalNotchSize()
         self.notchState = .closed
         self.isBatteryPopoverActive = false
         self.coordinator.sneakPeek.show = false

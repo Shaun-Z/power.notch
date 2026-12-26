@@ -456,12 +456,12 @@ private func legacy(_ override: Bool?, _ all: Bool?, tuned: Bool, physical: Bool
         let closed = try #require(Geometry.closedPlacement(
             record: record, mode: mode, metrics: pillMetrics, area: area, physicalNotch: notch
         ))
-        let open = Geometry.expansion(
-            from: closed, closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area, physicalNotch: notch
-        )
-        let window = Geometry.windowFrame(
-            pill: closed.frame, expansion: open, margin: CGSize(width: 18, height: 26), displaySize: size
-        )
+        let layout = try #require(Geometry.windowLayout(
+            record: record, mode: mode, closedMetrics: pillMetrics, cardMetrics: cardMetrics,
+            area: area, physicalNotch: notch, windowMargin: CGSize(width: 18, height: 26)
+        ))
+        #expect(layout.closed == closed)
+        let open = layout.open, window = layout.windowFrame
         #expect(contains(display, window))
         for content in [closed.frame, open.cardFrame, open.accessoryFrame] {
             #expect(contains(window, content))
@@ -471,6 +471,26 @@ private func legacy(_ override: Bool?, _ all: Bool?, tuned: Bool, physical: Bool
         if mode != .notch || update.placement.silhouette != .island {
             #expect(abs(closed.frame.midX - update.placement.frame.midX) < 0.01)
             #expect(abs(closed.frame.midY - update.placement.frame.midY) < 0.01)
+        }
+    }
+}
+
+@Test func thePinnedSideStaysOnItsEdge() throws {
+    for edge in NotchEdge.allCases {
+        for mode in [NotchDisplayMode.auto, .island] {
+            let layout = try #require(Geometry.windowLayout(
+                record: .init(x: 0.4, y: 0.4, attachedEdge: edge), mode: mode,
+                closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area(),
+                physicalNotch: nil, windowMargin: CGSize(width: 18, height: 26)
+            ))
+            let closed = layout.surfacePin(isOpen: false), open = layout.surfacePin(isOpen: true)
+            switch edge {
+            case .top: #expect(closed.y == 0 && open.y == 0 && layout.windowPin.y == 0)
+            case .bottom: #expect(closed.y == 1080 && open.y == 1080 && layout.windowPin.y == 1080)
+            case .left: #expect(closed.x == 0 && open.x == 0 && layout.windowPin.x == 0)
+            case .right: #expect(closed.x == 1920 && open.x == 1920 && layout.windowPin.x == 1920)
+            }
+            if !edge.isVertical { #expect(closed.x == layout.closed.frame.midX) }
         }
     }
 }
