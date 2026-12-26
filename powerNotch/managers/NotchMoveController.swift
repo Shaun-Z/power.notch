@@ -210,12 +210,8 @@ private struct NotchMoveGuideView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-            if vm.isMoved, let outline = originOutline {
-                outline.shape
-                    .stroke(Color.effectiveAccent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                    .frame(width: outline.frame.width, height: outline.frame.height)
-                    .offset(x: outline.frame.minX, y: outline.frame.minY)
-            }
+            if vm.isMoved, let outline = originOutline { dashed(outline) }
+            if let settled = vm.settlePreview { dashed(outline(of: settled)) }
             if !vm.isDragging, let pill = vm.closedPillFrame {
                 let frame = NotchPlacementGeometry.hintFrame(
                     pill: pill, size: hintSize, growth: vm.windowLayout?.open.growth ?? .down, displaySize: displaySize
@@ -243,11 +239,22 @@ private struct NotchMoveGuideView: View {
                 width: physicalNotch.width + 2 * (gap + ear), height: physicalNotch.height + gap
             ))
         }
-        guard let origin = vm.originPlacement else { return nil }
-        let radius = origin.frame.height / 2
-        return origin.silhouette == .island
-            ? (NotchShape(topCornerRadius: radius, bottomCornerRadius: radius, islandMorph: 1), origin.frame)
-            : (NotchShape(), origin.frame)
+        return vm.originPlacement.map(outline)
+    }
+
+    private func outline(of placement: NotchClosedPlacement) -> (shape: NotchShape, frame: CGRect) {
+        let radius = placement.bodyFrame.height / 2
+        guard let edge = placement.silhouette.edge else {
+            return (NotchShape(topCornerRadius: radius, bottomCornerRadius: radius, islandMorph: 1), placement.frame)
+        }
+        return (NotchShape(bottomCornerRadius: edge.isVertical ? radius : nil, edge: edge), placement.frame)
+    }
+
+    private func dashed(_ outline: (shape: NotchShape, frame: CGRect)) -> some View {
+        outline.shape
+            .stroke(Color.effectiveAccent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+            .frame(width: outline.frame.width, height: outline.frame.height)
+            .offset(x: outline.frame.minX, y: outline.frame.minY)
     }
 }
 

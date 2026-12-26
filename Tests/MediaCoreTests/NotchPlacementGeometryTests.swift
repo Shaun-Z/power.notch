@@ -555,9 +555,9 @@ private func legacy(_ override: Bool?, _ all: Bool?, tuned: Bool, physical: Bool
                 closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area(),
                 physicalNotch: nil, windowMargin: CGSize(width: 18, height: 26)
             ))
-            let gliding = layout.gliding(to: origin().frame, windowFrame: originWindow)
-            #expect(gliding.closed.frame.midX == 960 && gliding.closed.frame.minY == 0)
-            #expect(gliding.closed.frame.size == layout.closed.frame.size)
+            let gliding = layout.gliding(to: origin(), windowFrame: originWindow)
+            #expect(gliding.closed.frame == origin().frame)
+            #expect(gliding.closed.silhouette == .notch(.top))
             #expect(contains(gliding.windowFrame, layout.closed.frame))
             #expect(contains(gliding.windowFrame, gliding.closed.frame))
             #expect(gliding.horizontalPin == layout.horizontalPin)
@@ -569,6 +569,24 @@ private func legacy(_ override: Bool?, _ all: Bool?, tuned: Bool, physical: Bool
             #expect(settled.closed.frame == gliding.closed.frame && settled.windowFrame == gliding.windowFrame)
             #expect(settled.pinned(like: layout).surfacePin(isOpen: false) == gliding.surfacePin(isOpen: false))
         }
+    }
+}
+
+@Test func theBodyStaysWhereItIsWhenSideEarsAppear() {
+    func layout(_ mode: NotchDisplayMode, _ edge: NotchEdge) -> NotchWindowLayout? {
+        Geometry.windowLayout(
+            record: .init(x: 0, y: 0.5, attachedEdge: edge), mode: mode,
+            closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area(),
+            physicalNotch: nil, windowMargin: CGSize(width: 18, height: 26)
+        )
+    }
+    for edge in [NotchEdge.left, .right] {
+        let side = layout(.auto, edge), island = layout(.island, edge)
+        #expect(side?.closed.sideEar == 6 && island?.closed.sideEar == 0)
+        #expect(side?.closed.bodyFrame == island?.closed.frame)
+        #expect(side?.surfacePin(isOpen: false) == island?.surfacePin(isOpen: false))
+        // The card's body starts at the pill's, whatever the size of the ears.
+        #expect(side?.surfacePin(isOpen: true) == side?.surfacePin(isOpen: false))
     }
 }
 

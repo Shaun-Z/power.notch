@@ -58,6 +58,7 @@ struct DisplayDynamicIslandTuning: Codable, Equatable, Defaults.Serializable {
 }
 
 extension NotchPlacementRecord: Defaults.Serializable {}
+extension NotchDisplayMode: Defaults.Serializable {}
 
 @MainActor
 enum DisplayNotchSettings {
@@ -110,56 +111,33 @@ enum DisplayNotchSettings {
         NotificationCenter.default.post(name: .displayNotchVisibilityChanged, object: nil)
     }
 
-    /// Explicit per-display and global choices win; otherwise use the display's hardware.
-    static func usesDynamicIsland(
-        forUUID uuid: String?,
-        overrides: [String: Bool] = Defaults[.displayDynamicIslandShape],
-        defaultEnabled: Bool? = Defaults[.dynamicIslandShape]
-    ) -> Bool {
+    /// The display's shape setting. An explicit choice wins, then the default for all displays, then what
+    /// earlier versions stored.
+    static func mode(forUUID uuid: String?) -> NotchDisplayMode {
         let screen = uuid.flatMap { NSScreen.screen(withUUID: $0) } ?? NSScreen.main
-        return resolvedDynamicIslandMode(
-            hasPhysicalNotch: (screen?.safeAreaInsets.top ?? 0) > 0,
-            override: uuid.flatMap { overrides[$0] },
-            defaultEnabled: defaultEnabled
+        return NotchDisplayMode.resolve(
+            override: uuid.flatMap { Defaults[.displayNotchMode][$0] },
+            defaultMode: Defaults[.defaultNotchMode],
+            legacy: NotchDisplayMode.LegacyShape(
+                override: uuid.flatMap { Defaults[.displayDynamicIslandShape][$0] },
+                defaultValue: Defaults[.dynamicIslandShape],
+                hasIslandTuning: !tuning(forUUID: uuid).isDefault,
+                hasPhysicalNotch: (screen?.safeAreaInsets.top ?? 0) > 0
+            )
         )
     }
 
-    static func resolvedDynamicIslandMode(
-        hasPhysicalNotch: Bool,
-        override: Bool?,
-        defaultEnabled: Bool?
-    ) -> Bool {
-        override ?? defaultEnabled ?? !hasPhysicalNotch
+    /// Sets the shape of one display, and only that one.
+    static func setMode(_ mode: NotchDisplayMode, forUUID uuid: String) {
+        Defaults[.displayNotchMode][uuid] = mode
+        if !isEnabled(forUUID: uuid) { setEnabled(true, forUUID: uuid) }
     }
 
-    /// Sets Dynamic Island vs. Hanging Notch shape for a single display while preserving the
-    /// current effective mode of all other connected displays.
-    static func setUsesDynamicIsland(
-        _ enabled: Bool,
-        forUUID targetUUID: String,
-        connectedScreens: [NSScreen] = NSScreen.screens
-    ) {
-        var updated = Defaults[.displayDynamicIslandShape]
-        let fallback = Defaults[.dynamicIslandShape]
-        for screen in connectedScreens {
-            guard let uuid = screen.displayUUID else { continue }
-            if updated[uuid] == nil {
-                updated[uuid] = usesDynamicIsland(forUUID: uuid, overrides: updated, defaultEnabled: fallback)
-            }
-        }
-        updated[targetUUID] = enabled
-        Defaults[.displayDynamicIslandShape] = updated
-    }
-
-    /// One-click action enabling all connected displays in Dynamic Island (`true`) or Hanging
-    /// Notch (`false`) mode, and updating the global default for newly connected displays.
-    static func setUsesDynamicIslandForAllDisplays(
-        _ enabled: Bool,
-        connectedScreens: [NSScreen] = NSScreen.screens
-    ) {
-        Defaults[.displayDynamicIslandShape] = [:]
-        Defaults[.dynamicIslandShape] = enabled
-        setAllDisplaysEnabled(true, connectedScreens: connectedScreens)
+    /// Shows the notch in the same shape on every display, including displays connected later.
+    static func setModeForAllDisplays(_ mode: NotchDisplayMode) {
+        Defaults[.displayNotchMode] = [:]
+        Defaults[.defaultNotchMode] = mode
+        setAllDisplaysEnabled(true)
     }
 
     /// One-click action enabling or disabling the notch across all connected displays.
@@ -206,7 +184,19 @@ enum DisplayNotchSettings {
         return Defaults[.displayDynamicIslandTuning][uuid] ?? DisplayDynamicIslandTuning()
     }
 
+    /// Island tuning takes part in inferring a mode from older versions' settings. Store that mode before
+    /// the tuning changes, so that a slider cannot change the shape.
+    private static func keepInferredMode(forUUIDs uuids: [String]) {
+        guard Defaults[.defaultNotchMode] == nil else { return }
+        var updated = Defaults[.displayNotchMode]
+        for uuid in uuids where updated[uuid] == nil && NSScreen.screen(withUUID: uuid) != nil {
+            updated[uuid] = mode(forUUID: uuid)
+        }
+        if updated != Defaults[.displayNotchMode] { Defaults[.displayNotchMode] = updated }
+    }
+
     static func setTuning(_ tuning: DisplayDynamicIslandTuning, forUUID uuid: String) {
+        keepInferredMode(forUUIDs: [uuid])
         var all = Defaults[.displayDynamicIslandTuning]
         if tuning.isDefault {
             all.removeValue(forKey: uuid)
@@ -217,12 +207,14 @@ enum DisplayNotchSettings {
     }
 
     static func resetTuning(forUUID uuid: String) {
+        keepInferredMode(forUUIDs: [uuid])
         var all = Defaults[.displayDynamicIslandTuning]
         all.removeValue(forKey: uuid)
         Defaults[.displayDynamicIslandTuning] = all
     }
 
     static func resetAllTuning() {
+        keepInferredMode(forUUIDs: Array(Defaults[.displayDynamicIslandTuning].keys))
         Defaults[.displayDynamicIslandTuning] = [:]
     }
 }
@@ -343,6 +335,11 @@ extension Defaults.Keys {
     // MARK: General
     static let menubarIcon = Key<Bool>("menubarIcon", default: true)
     static let displayNotchVisibility = Key<[String: Bool]>("displayNotchVisibility", default: [:])
+    /// Per-display shape. Displays without a value use `defaultNotchMode`, then what earlier versions
+    /// stored in `displayDynamicIslandShape` and `dynamicIslandShape`, which are only read.
+    static let displayNotchMode = Key<[String: NotchDisplayMode]>("displayNotchMode", default: [:])
+    /// Set by the "All ..." buttons, for displays connected later as well.
+    static let defaultNotchMode = Key<NotchDisplayMode?>("defaultNotchMode", default: nil)
     /// Where the user moved the notch, by display UUID. A display without a record shows it at the origin.
     static let displayNotchPlacement = Key<[String: NotchPlacementRecord]>("displayNotchPlacement", default: [:])
     static let releaseName = Key<String>("releaseName", default: "Thunder⚡️")
@@ -393,8 +390,7 @@ extension Defaults.Keys {
     )
     static let liquidGlassOpacity = Key<Double>("liquidGlassOpacity", default: 0.95)
     static let customGlassColorData = Key<Data?>("customGlassColorData", default: nil)
-    // nil means automatic per-display mode. Persisted Bool values from earlier versions
-    // and the explicit "all displays" actions retain their existing meaning.
+    // Shapes stored by earlier versions. Never written, only read by `DisplayNotchSettings.mode`.
     static let dynamicIslandShape = Key<Bool?>("dynamicIslandShape", default: nil)
     static let displayDynamicIslandShape = Key<[String: Bool]>("displayDynamicIslandShape", default: [:])
 

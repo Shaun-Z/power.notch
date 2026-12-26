@@ -42,6 +42,13 @@ extension NotchEdge {
     }
 }
 
+/// The clickable area: the layout's rect plus ears that stand out above and below it.
+struct NotchHitArea: Shape {
+    var sideEar: CGFloat
+
+    func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: 0, dy: -sideEar)) }
+}
+
 struct NotchShape: Shape {
     private var topCornerRadius: CGFloat
     private var bottomCornerRadius: CGFloat
@@ -559,6 +566,8 @@ struct NotchCardSurface: AnimatableModifier {
                     contour.stroke(Color.effectiveAccent, lineWidth: 4).clipShape(contour)
                 }
             }
+            // The ears stand out of the layout, so that they do not push the content away.
+            .padding(.vertical, -sideEar)
         }
     }
 }

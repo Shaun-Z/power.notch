@@ -173,6 +173,11 @@ struct NotchClosedPlacement: Equatable, Sendable {
     var silhouette: NotchSilhouette
     /// The edge the pill rests on. An island can rest on an edge too, without changing its outline.
     var edge: NotchEdge?
+    /// How far the ears stand out above and below the body on the left and right edges.
+    var sideEar: CGFloat = 0
+
+    /// The outline without those ears, where the content is.
+    var bodyFrame: CGRect { frame.insetBy(dx: 0, dy: sideEar) }
 }
 
 /// What a drag currently holds on to.
@@ -221,6 +226,10 @@ struct NotchExpansion: Equatable, Sendable {
     var growth: Growth
     /// The strip next to the card that shows lyrics on tabs other than Home.
     var accessoryFrame: CGRect
+    /// As in `NotchClosedPlacement`.
+    var sideEar: CGFloat = 0
+
+    var bodyFrame: CGRect { cardFrame.insetBy(dx: 0, dy: sideEar) }
 }
 
 /// Everything needed to draw a notch that is not at the origin.
@@ -240,12 +249,10 @@ struct NotchWindowLayout: Equatable, Sendable {
 
     /// The layout to animate towards when the notch glides to another place. The window covers the whole
     /// way, and the surface keeps the side it is pinned to until it has arrived.
-    func gliding(to pill: CGRect, windowFrame targetWindow: CGRect) -> NotchWindowLayout {
+    func gliding(to target: NotchClosedPlacement, windowFrame targetWindow: CGRect) -> NotchWindowLayout {
         var layout = self
-        layout.closed.frame = CGRect(
-            x: pill.midX - closed.frame.width / 2, y: pill.minY,
-            width: closed.frame.width, height: closed.frame.height
-        )
+        layout.closed = target
+        layout.closed.edge = closed.edge
         layout.windowFrame = windowFrame.union(targetWindow)
         return layout
     }
@@ -261,8 +268,9 @@ struct NotchWindowLayout: Equatable, Sendable {
     /// The side of the surface that stays in place while its width changes. `nil` is its center.
     var horizontalPin: NotchEdge? { closed.edge?.isVertical == true ? closed.edge : nil }
 
-    /// The point of the surface that keeps its place while content grows away from it.
-    func surfacePin(isOpen: Bool) -> CGPoint { pin(of: isOpen ? open.cardFrame : closed.frame) }
+    /// The point of the surface that keeps its place while content grows away from it. Side ears are left
+    /// out, so that the content does not move while they grow.
+    func surfacePin(isOpen: Bool) -> CGPoint { pin(of: isOpen ? open.bodyFrame : closed.bodyFrame) }
 
     /// The same point of the window. Content aligned to it has to move by `surfacePin - windowPin`.
     var windowPin: CGPoint { pin(of: windowFrame) }
@@ -381,7 +389,8 @@ enum NotchPlacementGeometry {
         let placement = NotchClosedPlacement(
             frame: frame(center: center, size: metrics.outerSize(for: silhouette), edge: edge, in: bounds),
             silhouette: silhouette,
-            edge: edge
+            edge: edge,
+            sideEar: metrics.verticalEar(for: silhouette)
         )
         guard let physicalNotch, overlaps(placement.frame, physicalNotch) else { return placement }
         return avoiding(physicalNotch, placement: placement, edge: edge, metrics: metrics, bounds: bounds)
@@ -465,9 +474,32 @@ enum NotchPlacementGeometry {
             placement: NotchClosedPlacement(
                 frame: frame(center: center, size: metrics.outerSize(for: silhouette), edge: edge, in: bounds),
                 silhouette: silhouette,
-                edge: edge
+                edge: edge,
+                sideEar: metrics.verticalEar(for: silhouette)
             ),
             anchor: edge.map(NotchDragAnchor.edge) ?? .free
+        )
+    }
+
+    /// Where a pill that floats in Notch mode would settle if it were released now.
+    static func settledPlacement(
+        _ update: NotchDragUpdate,
+        mode: NotchDisplayMode,
+        metrics: NotchSurfaceMetrics,
+        area: NotchDisplayArea
+    ) -> NotchClosedPlacement? {
+        guard mode == .notch, update.anchor == .free else { return nil }
+        let frame = update.placement.frame
+        let edge = nearestEdge(to: frame, in: area.bounds)
+        let silhouette = NotchSilhouette.resolve(isAtOrigin: false, attachedEdge: edge, mode: mode)
+        return NotchClosedPlacement(
+            frame: self.frame(
+                center: CGPoint(x: frame.midX, y: frame.midY),
+                size: metrics.outerSize(for: silhouette), edge: edge, in: area.bounds
+            ),
+            silhouette: silhouette,
+            edge: edge,
+            sideEar: metrics.verticalEar(for: silhouette)
         )
     }
 
@@ -484,14 +516,10 @@ enum NotchPlacementGeometry {
         if let physicalNotch, overlaps(frame, physicalNotch) { return nil }
         var edge: NotchEdge?
         if case .edge(let current) = update.anchor { edge = current }
-        if edge == nil, mode == .notch {
-            edge = nearestEdge(to: frame, in: area.bounds)
-            // It is about to settle on that edge, which can bring it to the hardware notch.
-            let silhouette = NotchSilhouette.resolve(isAtOrigin: false, attachedEdge: edge, mode: mode)
-            frame = self.frame(
-                center: CGPoint(x: frame.midX, y: frame.midY),
-                size: metrics.outerSize(for: silhouette), edge: edge, in: area.bounds
-            )
+        if let settled = settledPlacement(update, mode: mode, metrics: metrics, area: area) {
+            // Settling can bring the pill to the hardware notch.
+            edge = settled.edge
+            frame = settled.frame
             if let physicalNotch, overlaps(frame, physicalNotch) { return nil }
         }
         return NotchPlacementRecord(frame: frame, attachedEdge: edge, displaySize: area.size)
@@ -597,7 +625,8 @@ enum NotchPlacementGeometry {
                 y: growth == .down ? body.maxY : body.minY - accessoryHeight,
                 width: max(0, body.width - 2 * accessoryHorizontalInset),
                 height: accessoryHeight
-            )
+            ),
+            sideEar: ear
         )
     }
 

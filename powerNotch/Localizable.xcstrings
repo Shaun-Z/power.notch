@@ -2863,6 +2863,9 @@
     "Auto" : {
 
     },
+    "Auto becomes a notch when you move it to a screen edge or the Dock, and a Dynamic Island everywhere else. Right-click the notch and choose Move to drag it." : {
+
+    },
     "Auto-Detect Local" : {
 
     },
@@ -4875,9 +4878,6 @@
           }
         }
       }
-    },
-    "Choose Notch, Dynamic Island, or Off independently for each connected display." : {
-
     },
     "Choose which service to use when sharing files from the shelf. Click the shelf button to select files, or drag files onto it to share immediately." : {
       "localizations" : {
@@ -7877,7 +7877,7 @@
     "Dynamic Island" : {
 
     },
-    "Dynamic Island is currently turned off in General settings. Values configured here take effect once Dynamic Island is selected for a display." : {
+    "Dynamic Island is currently turned off in Appearance settings. Values configured here take effect once Dynamic Island is selected for a display." : {
 
     },
     "Dynamic Island layout" : {
@@ -14715,7 +14715,7 @@
         }
       }
     },
-    "No displays currently have the notch enabled. Enable at least one display in General settings." : {
+    "No displays currently have the notch enabled. Enable at least one display in Appearance settings." : {
 
     },
     "No events" : {

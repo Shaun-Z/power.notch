@@ -42,6 +42,11 @@ struct ContentView: View {
     @State private var aiUsageFlightHasClosedAnchor: Bool = false
     @State private var aiUsageFlightHasOpenAnchor: Bool = false
     @State private var aiUsageFlightEligibility = NotchAIUsageFlightEligibility()
+    /// The edge the outline is drawn for. An outline has to become an island before it can turn to another edge.
+    @State private var outlineEdge: NotchEdge = .top
+    /// When the outline last became an island; `nil` while it is a notch.
+    @State private var islandSince: Date?
+    @State private var outlineTurnTask: Task<Void, Never>?
 
     @Namespace var albumArtNamespace
 
@@ -52,10 +57,6 @@ struct ContentView: View {
     @Default(.liquidGlassNotch) var liquidGlassNotch
 
     @Default(.developerClearLiquidGlass) var clearLiquidGlass
-
-    @Default(.dynamicIslandShape) var dynamicIslandShape
-
-    @Default(.displayDynamicIslandShape) var displayDynamicIslandShape
 
     @Default(.enableLyrics) var enableLyrics
 
@@ -117,24 +118,41 @@ struct ContentView: View {
         return false
     }
 
-    /// The display's shape setting, whatever shape the notch has right now.
-    private var isSetToDynamicIsland: Bool {
-        DisplayNotchSettings.usesDynamicIsland(
-            forUUID: vm.screenUUID,
-            overrides: displayDynamicIslandShape,
-            defaultEnabled: dynamicIslandShape
-        )
+    /// The outline that belongs to where the notch is.
+    private var targetSilhouette: NotchSilhouette {
+        guard let layout = vm.windowLayout else {
+            return .resolve(isAtOrigin: true, attachedEdge: nil, mode: vm.displayMode)
+        }
+        return vm.notchState == .open ? layout.open.silhouette : layout.closed.silhouette
     }
 
-    private var usesDynamicIsland: Bool {
-        if let layout = vm.windowLayout {
-            return (vm.notchState == .open ? layout.open.silhouette : layout.closed.silhouette) == .island
+    /// The outline to draw. It stays an island until the outline has turned to the new edge.
+    private var silhouette: NotchSilhouette {
+        targetSilhouette.edge == outlineEdge ? targetSilhouette : .island
+    }
+
+    private var isOnSideEdge: Bool { silhouette.edge?.isVertical == true }
+
+    private func turnOutline(to edge: NotchEdge?) {
+        outlineTurnTask?.cancel()
+        guard edge != outlineEdge else {
+            islandSince = nil
+            return
         }
-        return isSetToDynamicIsland
+        let since = islandSince ?? Date()
+        islandSince = since
+        guard let edge else { return }
+        outlineTurnTask = Task { @MainActor in
+            let wait = since.addingTimeInterval(NotchLyricMotion.openFlightDuration).timeIntervalSinceNow
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            guard !Task.isCancelled else { return }
+            outlineEdge = edge
+            islandSince = nil
+        }
     }
 
     private var isDynamicIslandActive: Bool {
-        guard usesDynamicIsland else { return false }
+        guard silhouette == .island else { return false }
         if vm.notchState == .open { return true }
         if isClosedExpanded { return true }
         return vm.effectiveClosedNotchHeight > 0
@@ -145,7 +163,7 @@ struct ContentView: View {
     }
 
     private var currentDynamicIslandTuning: DisplayDynamicIslandTuning {
-        guard isSetToDynamicIsland, let uuid = vm.screenUUID else { return DisplayDynamicIslandTuning() }
+        guard vm.displayMode == .island, let uuid = vm.screenUUID else { return DisplayDynamicIslandTuning() }
         return displayDynamicIslandTuning[uuid] ?? DisplayDynamicIslandTuning()
     }
 
@@ -270,6 +288,10 @@ struct ContentView: View {
         if vm.notchState == .open {
             return openConcentricOuterRadius
         }
+        if isOnSideEdge {
+            // The end away from the edge is as round as the island's.
+            return max(0, closedVisualHeight / 2)
+        }
         if let physicalHeight = vm.physicalNotchSize?.height,
            physicalHeight > 0,
            !isClosedExpanded
@@ -283,7 +305,7 @@ struct ContentView: View {
     /// top meniscus ears so the inner 640pt card body and all child elements sit at identical
     /// screen coordinates in both Dynamic Island and Non-Dynamic Island modes.
     private var openOuterEarWidth: CGFloat {
-        usesDynamicIsland ? 0 : openNotchEar
+        silhouette == .island || isOnSideEdge ? 0 : openNotchEar
     }
 
     private var openNotchEar: CGFloat {
@@ -427,13 +449,21 @@ struct ContentView: View {
         return false
     }
 
-    private var closedHorizontalPadding: CGFloat {
-        isDynamicIslandActive
+    /// On the left and right edges the ears are above and below, so the content is laid out as in an island.
+    private var usesIslandLayout: Bool { isDynamicIslandActive || isOnSideEdge }
+
+    private var closedHorizontalPadding: CGFloat { closedHorizontalPadding(islandLayout: usesIslandLayout) }
+
+    private func closedHorizontalPadding(islandLayout: Bool) -> CGFloat {
+        islandLayout
             ? closedSideClearance
             : (cornerRadiusInsets.closed.top + closedSideClearance)
     }
 
-    private var closedAnimatedWidth: CGFloat {
+    private var closedAnimatedWidth: CGFloat { closedAnimatedWidth(islandLayout: usesIslandLayout) }
+
+    private func closedAnimatedWidth(islandLayout: Bool) -> CGFloat {
+        let closedHorizontalPadding = closedHorizontalPadding(islandLayout: islandLayout)
         let side = closedLiveActivitySide
         let gestureRightMin = max(0, side + gestureProgress / 2)
         if isShowingMusicClosedLiveActivity {
@@ -460,7 +490,7 @@ struct ContentView: View {
         }
         if isShowingLyricsOnlyClosedLiveActivity {
             return max(0, vm.closedNotchSize.width - cornerRadiusInsets.closed.top)
-                + (closedHorizontalPadding + lyricsOnlyCapClearance) * 2
+                + (closedHorizontalPadding + lyricsOnlyCapClearance(islandLayout: islandLayout)) * 2
         }
         return closedIdleInnerWidth + closedHorizontalPadding * 2
     }
@@ -517,18 +547,21 @@ struct ContentView: View {
 
     /// The sizes a moved notch is placed with. Overlays size themselves, so theirs is an upper estimate.
     private var placementMetrics: NotchLayoutMetrics {
-        var width = closedAnimatedWidth
+        let ear = cornerRadiusInsets.closed.top
+        var islandWidth = closedAnimatedWidth(islandLayout: true)
+        var notchWidth = closedAnimatedWidth(islandLayout: false)
         if isShowingSpecialClosedOverlay {
-            width = max(width, computedChinWidth)
+            var width = computedChinWidth
             if coordinator.sneakPeek.show && Defaults[.inlineHUD] {
                 width = max(width, vm.closedNotchSize.width + 240)
             }
+            islandWidth = max(islandWidth, width)
+            notchWidth = max(notchWidth, width + 2 * ear)
         }
-        let ear = cornerRadiusInsets.closed.top
         return NotchLayoutMetrics(
             closed: NotchSurfaceMetrics(
-                islandSize: CGSize(width: width, height: closedVisualHeight),
-                notchSize: CGSize(width: width + 2 * ear, height: closedVisualHeight),
+                islandSize: CGSize(width: islandWidth, height: closedVisualHeight),
+                notchSize: CGSize(width: notchWidth, height: closedVisualHeight),
                 sideEar: ear
             ),
             card: NotchSurfaceMetrics(
@@ -547,9 +580,11 @@ struct ContentView: View {
 
     /// Extra room on each side of the Dynamic Island's lyrics-only capsule, so scrolling lyrics stay clear
     /// of its round end caps. The lyric slot keeps its width; only the capsule grows.
-    private var lyricsOnlyCapClearance: CGFloat {
-        guard isDynamicIslandActive else { return 0 }
-        return max(0, closedVisualHeight / 2 - closedHorizontalPadding)
+    private var lyricsOnlyCapClearance: CGFloat { lyricsOnlyCapClearance(islandLayout: usesIslandLayout) }
+
+    private func lyricsOnlyCapClearance(islandLayout: Bool) -> CGFloat {
+        guard islandLayout else { return 0 }
+        return max(0, closedVisualHeight / 2 - closedHorizontalPadding(islandLayout: true))
     }
 
     private var isShowingClosedAIUsageSummaryInCenter: Bool {
@@ -702,7 +737,8 @@ struct ContentView: View {
                         showBaseGlassRim: showBaseGlassRim,
                         showFluidMusicRim: showFluidRim,
                         themeColor: resolvedFluidMusicRimColor,
-                        showsMoveOutline: vm.isInMoveMode
+                        showsMoveOutline: vm.isInMoveMode,
+                        edge: outlineEdge
                     ))
                     .conditionalModifier(!liquidGlassNotch) { view in
                         view
@@ -712,12 +748,14 @@ struct ContentView: View {
                                 radius: Defaults[.cornerRadiusScaling] ? 6 : 4
                             )
                     }
-                    .overlay(alignment: .top) {
+                    .overlay(alignment: outlineEdge.flatSideAlignment) {
                         if !liquidGlassNotch && !isFloatingDynamicIsland {
-                            Rectangle()
-                                .fill(.black)
-                                .frame(height: 1)
-                                .padding(.horizontal, topCornerRadius)
+                            if !vm.isMoved || isNotchVisible {
+                                Rectangle()
+                                    .fill(.black)
+                                    .frame(width: isOnSideEdge ? 1 : nil, height: isOnSideEdge ? nil : 1)
+                                    .padding(.horizontal, isOnSideEdge ? 0 : topCornerRadius)
+                            }
                         } else if let physicalWidth = vm.physicalNotchSize?.width,
                                   physicalWidth > 0,
                                   isNotchVisible,
@@ -754,7 +792,7 @@ struct ContentView: View {
                             .animation(NotchLyricMotion.openAnimation, value: closedAnimatedWidth)
                             .animation(.smooth, value: musicManager.isPlaying)
                     }
-                    .contentShape(Rectangle())
+                    .contentShape(NotchHitArea(sideEar: isOnSideEdge ? topCornerRadius : 0))
                     .onHover { hovering in
                         handleHover(hovering)
                     }
@@ -969,6 +1007,8 @@ struct ContentView: View {
             updatePlacementMetrics()
         }
         .onChange(of: placementMetrics, initial: true) { updatePlacementMetrics() }
+        .onAppear { outlineEdge = targetSilhouette.edge ?? outlineEdge }
+        .onChange(of: targetSilhouette.edge) { _, edge in turnOutline(to: edge) }
         .onChange(of: coordinator.currentView) { _, newView in
             guard vm.notchState == .open else { return }
             settledAIUsageOpenTab = newView
@@ -1158,7 +1198,8 @@ struct ContentView: View {
     @ViewBuilder
     private func closedAlbumArtThumbnail(side: CGFloat) -> some View {
         let closedInset = max(4, (closedVisualHeight - side) / 2)
-        let closedArtRadius: CGFloat = isDynamicIslandActive
+        // Round next to a round end, which the right edge's outline has on this side too.
+        let closedArtRadius: CGFloat = isDynamicIslandActive || silhouette == .notch(.right)
             ? (side / 2)
             : max(4, cornerRadiusInsets.closed.bottom - closedInset)
         Image(nsImage: musicManager.albumArt)

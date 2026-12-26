@@ -61,6 +61,8 @@ class BoringViewModel: NSObject, ObservableObject {
     @Published var notchSize: CGSize = getClosedNotchSize()
     @Published var closedNotchSize: CGSize = getClosedNotchSize()
     @Published var physicalNotchSize: CGSize? = getPhysicalNotchSize()
+    /// The display's shape setting. The shape shown right now also depends on where the notch is.
+    @Published private(set) var displayMode: NotchDisplayMode = .auto
     
     /// Set while the notch is somewhere else than its original place at the top center.
     @Published private(set) var windowLayout: NotchWindowLayout?
@@ -100,11 +102,17 @@ class BoringViewModel: NSObject, ObservableObject {
         notchSize = getClosedNotchSize(screenUUID: screenUUID)
         closedNotchSize = notchSize
         physicalNotchSize = getPhysicalNotchSize(screenUUID: screenUUID)
+        displayMode = DisplayNotchSettings.mode(forUUID: screenUUID)
         refreshPlacement()
 
         Defaults.publisher(.displayNotchPlacement, options: [])
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.refreshPlacement() }
+            .store(in: &cancellables)
+
+        Defaults.publisher(keys: .displayNotchMode, .defaultNotchMode, options: [])
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in self?.updateDisplayMode() }
             .store(in: &cancellables)
 
         Publishers.CombineLatest3($dropZoneTargeting, $dragDetectorTargeting, $generalDropTargeting)
@@ -240,6 +248,13 @@ class BoringViewModel: NSObject, ObservableObject {
         }
     }
     
+    private func updateDisplayMode() {
+        let mode = DisplayNotchSettings.mode(forUUID: screenUUID)
+        guard mode != displayMode else { return }
+        displayMode = mode
+        refreshPlacement()
+    }
+
     // MARK: - Placement
 
     /// Sizes for the display's current state. A moved notch behaves as if the display had no hardware notch.
@@ -302,6 +317,11 @@ class BoringViewModel: NSObject, ObservableObject {
             guard !Task.isCancelled, let self else { return }
             beforeGliding()
             let target = self.currentWindowLayout()
+            guard let destination = target?.closed ?? self.originPlacement else {
+                self.glideTask = nil
+                self.refreshPlacement()
+                return
+            }
             // From the origin there is no layout yet: start from the target's, pinned as at the origin.
             if let start = self.windowLayout ?? target?.pinned(like: nil),
                let screen = self.screenUUID.flatMap({ NSScreen.screen(withUUID: $0) })
@@ -310,9 +330,7 @@ class BoringViewModel: NSObject, ObservableObject {
                     displaySize: screen.frame.size, surfaceSize: windowSize
                 )
                 var gliding = start.gliding(
-                    to: target?.closed.frame ?? NotchPlacementGeometry.originFrame(
-                        displaySize: screen.frame.size, surfaceSize: start.closed.frame.size
-                    ),
+                    to: destination,
                     windowFrame: target?.windowFrame ?? originWindow
                 )
                 if !self.isMoved { gliding.windowFrame = gliding.windowFrame.union(originWindow) }
@@ -328,6 +346,10 @@ class BoringViewModel: NSObject, ObservableObject {
                 }
             }
             self.glideTask = nil
+            if target == nil, destination.frame.minY != 0 {
+                // At the origin the view adds the island's vertical offset itself. Swap both at once.
+                self.apply(nil, animated: false)
+            }
             self.refreshPlacement()
         }
     }
@@ -354,7 +376,7 @@ class BoringViewModel: NSObject, ObservableObject {
         else { return nil }
         return NotchPlacementGeometry.windowLayout(
             record: record,
-            mode: .island,
+            mode: displayMode,
             closedMetrics: layoutMetrics.closed,
             cardMetrics: layoutMetrics.card,
             area: NotchDisplayArea(size: screen.frame.size),
@@ -395,9 +417,8 @@ class BoringViewModel: NSObject, ObservableObject {
     /// The closed notch at the origin, in display-local coordinates.
     var originPlacement: NotchClosedPlacement? {
         guard let uuid = screenUUID, let screen = NSScreen.screen(withUUID: uuid) else { return nil }
-        let isIsland = DisplayNotchSettings.usesDynamicIsland(forUUID: uuid)
-        let silhouette: NotchSilhouette = isIsland ? .island : .notch(.top)
-        let offset = isIsland
+        let silhouette = NotchSilhouette.resolve(isAtOrigin: true, attachedEdge: nil, mode: displayMode)
+        let offset = silhouette == .island
             ? DisplayNotchSettings.defaultDynamicIslandTopInset(for: screen)
                 + CGFloat(DisplayNotchSettings.tuning(forUUID: uuid).verticalOffset)
             : 0
@@ -423,15 +444,17 @@ class BoringViewModel: NSObject, ObservableObject {
         else { return false }
         let metrics = layoutMetrics
         let area = NotchDisplayArea(size: screen.frame.size)
-        let previous = drag?.update.anchor ?? (isMoved ? .free : .origin)
+        let previous = drag?.update.anchor ?? startAnchor
         let update = NotchPlacementGeometry.dragUpdate(
-            center: center, previous: previous, mode: .island,
+            center: center, previous: previous, mode: displayMode,
             metrics: metrics.closed, area: area, origin: origin
         )
         drag = (center, update)
         if !isDragging { isDragging = true }
-        // Resting against an edge is not magnetic for an island.
-        let snapped = (previous == .origin) != (update.anchor == .origin)
+        // Edges do not hold on to an island.
+        let snapped = displayMode == .island
+            ? (previous == .origin) != (update.anchor == .origin)
+            : previous != update.anchor
         // Following the pointer must not lag behind it; only the magnet animates.
         apply(
             update.anchor == .origin ? nil : NotchPlacementGeometry.dragLayout(
@@ -443,13 +466,28 @@ class BoringViewModel: NSObject, ObservableObject {
         return snapped
     }
 
+    private var startAnchor: NotchDragAnchor {
+        guard let closed = windowLayout?.closed else { return .origin }
+        return closed.edge.map(NotchDragAnchor.edge) ?? .free
+    }
+
+    /// In Notch mode, the edge place a floating pill would go to if it were released now.
+    var settlePreview: NotchClosedPlacement? {
+        guard let update = drag?.update, let screen = screenUUID.flatMap({ NSScreen.screen(withUUID: $0) }) else {
+            return nil
+        }
+        return NotchPlacementGeometry.settledPlacement(
+            update, mode: displayMode, metrics: layoutMetrics.closed, area: NotchDisplayArea(size: screen.frame.size)
+        )
+    }
+
     /// Stores where the pill was dropped.
     func saveDrag() {
         guard let update = drag?.update, let uuid = screenUUID,
               let screen = NSScreen.screen(withUUID: uuid)
         else { return }
         let record = NotchPlacementGeometry.releaseRecord(
-            update, mode: .island, metrics: layoutMetrics.closed, area: NotchDisplayArea(size: screen.frame.size),
+            update, mode: displayMode, metrics: layoutMetrics.closed, area: NotchDisplayArea(size: screen.frame.size),
             physicalNotch: screen.localPhysicalNotchRect
         )
         if Defaults[.displayNotchPlacement][uuid] != record { Defaults[.displayNotchPlacement][uuid] = record }
@@ -511,7 +549,7 @@ class BoringViewModel: NSObject, ObservableObject {
         if let frame = screenFrame {
             var topOffset: CGFloat = 0
             if let uuid = screenUUID,
-               DisplayNotchSettings.usesDynamicIsland(forUUID: uuid),
+               displayMode == .island,
                let screen = NSScreen.screen(withUUID: uuid)
             {
                 let defaultInset = DisplayNotchSettings.defaultDynamicIslandTopInset(for: screen)
