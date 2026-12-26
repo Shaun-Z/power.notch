@@ -71,6 +71,8 @@ class BoringViewModel: NSObject, ObservableObject {
     var onWindowLayoutChange: (() -> Void)?
     private var surfaceMetrics: NotchLayoutMetrics?
     private var glideTask: Task<Void, Never>?
+    /// What a glide still has to do before it moves the notch.
+    private var beforeGlide: (() -> Void)?
     /// The display and its Dock. Kept while the card is open, which stays where it is until it closes.
     private var displayArea: NotchDisplayArea?
 
@@ -196,6 +198,8 @@ class BoringViewModel: NSObject, ObservableObject {
             return
         }
         if isHidden {
+            // Otherwise it could move once more while it disappears.
+            finishGlide()
             withAnimation(.smooth) { hideOnClosed = true }
         } else {
             // The subscription for this value has not run yet.
@@ -322,7 +326,8 @@ class BoringViewModel: NSObject, ObservableObject {
     /// Recomputes where the notch belongs from the stored record, the current sizes and the display.
     func refreshPlacement() {
         if coordinator.isScreenLocked { cancelGlide() }
-        guard glideTask == nil else { return }
+        // A pill that is disappearing goes to its new place once nobody can see it.
+        guard glideTask == nil, !isDisappearing || coordinator.isScreenLocked else { return }
         if let drag, !coordinator.isScreenLocked {
             dragPill(toCenter: drag.center)
         } else {
@@ -332,23 +337,34 @@ class BoringViewModel: NSObject, ObservableObject {
 
     /// Follows the Dock after it moved, changed its size or was hidden.
     func displayAreaDidChange(animated: Bool = true) {
-        guard notchState == .closed, !isDisappearing else { return }
+        guard notchState == .closed else { return }
+        let reaction = NotchPlaceChange.reaction(
+            isDisappearing: isDisappearing, isHidden: hideOnClosed,
+            isGliding: glideTask != nil, isDragging: drag != nil
+        )
+        if reaction == .wait { return }
         updateDisplayArea()
         // What the Dock does with its icons may have changed without moving the notch.
         updateDockLayer()
-        // A glide on its way looks up the place once more when it ends.
-        guard glideTask == nil else { return }
-        if hideOnClosed || !animated, drag == nil {
-            apply(currentWindowLayout(), animated: false)
-            return
-        }
-        guard drag == nil, !coordinator.isScreenLocked, windowLayout != nil,
-              !isSamePlace(windowLayout?.closed, currentWindowLayout()?.closed)
-        else {
+        switch reaction {
+        case .wait, .leaveToGlide:
+            break
+        case .drag:
             refreshPlacement()
-            return
+        case .jump:
+            finishGlide()
+            apply(currentWindowLayout(), animated: false)
+        case .glide:
+            if !animated {
+                apply(currentWindowLayout(), animated: false)
+            } else if coordinator.isScreenLocked || windowLayout == nil
+                || isSamePlace(windowLayout?.closed, currentWindowLayout()?.closed)
+            {
+                refreshPlacement()
+            } else {
+                glideToStoredPlace()
+            }
         }
-        glideToStoredPlace()
     }
 
     /// In full screen the Dock only comes out for the pointer, as if it hid by itself.
@@ -410,9 +426,11 @@ class BoringViewModel: NSObject, ObservableObject {
 
     /// Glides the closed notch to where the stored record puts it.
     private func glideToStoredPlace(delay: TimeInterval = 0, beforeGliding: @escaping () -> Void = {}) {
+        beforeGlide = beforeGliding
         glideTask = Task { @MainActor [weak self] in
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             guard !Task.isCancelled, let self else { return }
+            self.beforeGlide = nil
             beforeGliding()
             let target = self.currentWindowLayout()
             guard let destination = target?.closed ?? self.originPlacement else {
@@ -455,6 +473,13 @@ class BoringViewModel: NSObject, ObservableObject {
     private func cancelGlide() {
         glideTask?.cancel()
         glideTask = nil
+        beforeGlide = nil
+    }
+
+    /// Ends a glide that nobody can see any more, without losing what it was started for.
+    private func finishGlide() {
+        beforeGlide?()
+        cancelGlide()
     }
 
     private var layoutMetrics: NotchLayoutMetrics {

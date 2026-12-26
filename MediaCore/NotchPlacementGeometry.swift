@@ -474,6 +474,26 @@ struct NotchWindowLayout: Equatable, Sendable {
     }
 }
 
+/// What a closed pill does when the place it belongs in may have changed.
+enum NotchPlaceChange: Equatable, Sendable {
+    /// Nothing until it has disappeared in full screen.
+    case wait
+    /// It is out of sight, so it goes there at once, even in the middle of a glide.
+    case jump
+    /// The glide on its way looks up the place once more when it ends.
+    case leaveToGlide
+    /// It follows the pointer and tries the new edges.
+    case drag
+    case glide
+
+    static func reaction(isDisappearing: Bool, isHidden: Bool, isGliding: Bool, isDragging: Bool) -> NotchPlaceChange {
+        if isDisappearing { return .wait }
+        if isDragging { return .drag }
+        if isHidden { return .jump }
+        return isGliding ? .leaveToGlide : .glide
+    }
+}
+
 enum NotchPlacementGeometry {
     static let edgeAttachDistance: CGFloat = 12
     static let edgeReleaseDistance: CGFloat = 20

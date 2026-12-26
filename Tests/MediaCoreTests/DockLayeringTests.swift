@@ -119,6 +119,19 @@ private func closed(
     #expect(abs(after.frame.midX - 700) < 0.01)
 }
 
+/// Coming back from full screen while a glide is still on its way: the pill must be in its place before it shows.
+@Test func aPillThatCannotBeSeenNeverGlides() {
+    for isGliding in [false, true] {
+        func reaction(disappearing: Bool = false, hidden: Bool = false, dragging: Bool = false) -> NotchPlaceChange {
+            .reaction(isDisappearing: disappearing, isHidden: hidden, isGliding: isGliding, isDragging: dragging)
+        }
+        #expect(reaction(disappearing: true, hidden: true) == .wait)
+        #expect(reaction(hidden: true) == .jump)
+        #expect(reaction() == (isGliding ? .leaveToGlide : .glide))
+        #expect(reaction(dragging: true) == .drag)
+    }
+}
+
 @Test(arguments: dockEdges) func aDockThatTakesHalfTheDisplayIsNotBelieved(edge: NotchEdge) {
     let half = (edge.isVertical ? display.width : display.height) / 2
     #expect(area(edge, half).dockEdge == nil)
