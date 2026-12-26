@@ -110,8 +110,10 @@ struct NotchDisplayArea: Equatable, Sendable {
     /// coordinates. The top edge always counts as the display's own: the notch may cover the menu bar.
     init(size: CGSize, visibleFrame: CGRect) {
         self.init(size: size, flatSideOverlap: Self.dockOverlap)
-        // Also false for values that are not finite.
-        guard CGRect(origin: .zero, size: size).insetBy(dx: -1, dy: -1).contains(visibleFrame) else { return }
+        // `contains` is false for values that are not finite, but true for the null rect.
+        guard !visibleFrame.isEmpty,
+              CGRect(origin: .zero, size: size).insetBy(dx: -1, dy: -1).contains(visibleFrame)
+        else { return }
         // The Dock is on one edge at most.
         let strips = [
             (NotchEdge.bottom, size.height - visibleFrame.maxY, size.height),
