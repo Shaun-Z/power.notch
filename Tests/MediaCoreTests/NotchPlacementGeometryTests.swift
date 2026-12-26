@@ -423,6 +423,27 @@ private func dockArea(_ size: CGSize = external, bottom: CGFloat = 0, left: CGFl
     #expect(record(center: CGPoint(x: 756, y: 120), .auto) != nil)
 }
 
+@Test func theSettlePreviewShowsWhereAReleaseLeadsTo() {
+    for (x, mode) in [(756, .notch), (450, .notch), (200, .notch), (1312, .notch)] as [(CGFloat, NotchDisplayMode)] {
+        let update = Geometry.dragUpdate(
+            center: CGPoint(x: x, y: 120), previous: .free, mode: mode, metrics: pillMetrics,
+            area: area(builtIn), origin: origin(builtIn, mode: mode)
+        )
+        let preview = Geometry.settlePreview(
+            update, mode: mode, metrics: pillMetrics, area: area(builtIn), physicalNotch: builtInNotch
+        )
+        // Below the hardware notch it returns to the origin, which has its own outline.
+        #expect((preview == nil) == (x == 756))
+        guard let preview else { continue }
+        let record = Geometry.releaseRecord(
+            update, mode: mode, metrics: pillMetrics, area: area(builtIn), physicalNotch: builtInNotch
+        )
+        #expect(record == NotchPlacementRecord(
+            frame: preview.frame, attachedEdge: preview.edge, displaySize: builtIn
+        ))
+    }
+}
+
 // MARK: Opening
 
 @Test func theCardOpensOnScreenInTheRightDirection() throws {

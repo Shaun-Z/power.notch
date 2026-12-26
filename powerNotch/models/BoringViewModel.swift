@@ -522,8 +522,9 @@ class BoringViewModel: NSObject, ObservableObject {
         guard let update = drag?.update, let screen = screenUUID.flatMap({ NSScreen.screen(withUUID: $0) }) else {
             return nil
         }
-        return NotchPlacementGeometry.settledPlacement(
-            update, mode: displayMode, metrics: layoutMetrics.closed, area: currentDisplayArea(on: screen)
+        return NotchPlacementGeometry.settlePreview(
+            update, mode: displayMode, metrics: layoutMetrics.closed, area: currentDisplayArea(on: screen),
+            physicalNotch: screen.localPhysicalNotchRect
         )
     }
 

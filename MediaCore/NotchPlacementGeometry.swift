@@ -593,6 +593,20 @@ enum NotchPlacementGeometry {
         return NotchPlacementRecord(frame: frame, attachedEdge: edge, displaySize: area.size)
     }
 
+    /// The place to show for a floating pill while it is dragged, or `nil` when releasing it now would
+    /// not leave it on another edge.
+    static func settlePreview(
+        _ update: NotchDragUpdate,
+        mode: NotchDisplayMode,
+        metrics: NotchSurfaceMetrics,
+        area: NotchDisplayArea,
+        physicalNotch: CGRect?
+    ) -> NotchClosedPlacement? {
+        guard releaseRecord(update, mode: mode, metrics: metrics, area: area, physicalNotch: physicalNotch) != nil
+        else { return nil }
+        return settledPlacement(update, mode: mode, metrics: metrics, area: area)
+    }
+
     // MARK: Opening
 
     /// Places the open card for a pill that is not at the origin.
