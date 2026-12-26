@@ -989,6 +989,8 @@ struct NotchGlassBackground: View {
 /// Keep shape transitions on the layout animation. The spectrum clock only supplies colors;
 /// the scoped opacity animation fades the rim in and out independently.
 struct NotchLiquidGlassRim: View {
+    @Default(.developerClearLiquidGlass) private var clearLiquidGlass
+
     let isOpen: Bool
     let topCornerRadius: CGFloat
     let bottomCornerRadius: CGFloat
@@ -1064,9 +1066,10 @@ struct NotchLiquidGlassRim: View {
     private var musicLightMask: some View {
         if dockFade > 0 {
             NotchEarTipFade(edge: edge, amount: dockFade).padding(edge.flatSideInsets(dockTuck))
-        } else if topEdgePresence < 0.999 {
+        } else if topEdgePresence < 0.999 || clearLiquidGlass {
             // Not quite even on purpose. Comparisons on macOS 27.3 suggest that SwiftUI leaves out an even white
             // mask. The light is then added to the glass directly instead of as one group, and gets brighter.
+            // Added to light glass on a white background, no color of it could be seen.
             LinearGradient(colors: [.white, .white.opacity(0.998)], startPoint: .top, endPoint: .bottom)
         } else {
             Color.white
