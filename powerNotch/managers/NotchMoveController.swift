@@ -79,7 +79,7 @@ final class NotchMoveController {
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .mouseMoved]
         ) { [weak self] event in
             MainActor.assumeIsolated {
-                if event.type == .mouseMoved { self?.updateCursor() } else { self?.end() }
+                if event.type == .mouseMoved { self?.pointerDidMove() } else { self?.end() }
             }
         }
         // Events on the pill are taken before SwiftUI sees them, so they cannot open the notch.
@@ -117,11 +117,14 @@ final class NotchMoveController {
             end()
             return false
         default:
-            // The button was released without telling us, for example in Mission Control.
-            if press != nil, NSEvent.pressedMouseButtons & 1 == 0 { finishPress() }
-            updateCursor()
+            pointerDidMove()
             return false
         }
+    }
+
+    private func pointerDidMove() {
+        // The button was released without telling us, for example in Mission Control.
+        if press != nil, NSEvent.pressedMouseButtons & 1 == 0 { finishPress() } else { updateCursor() }
     }
 
     /// The pointer in display-local coordinates. Global coordinates are the source, since the window
