@@ -70,12 +70,24 @@ final class DockGlowController {
         withAnimation(.easeInOut(duration: Self.fadeDuration)) { model.isVisible = false }
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.fadeDuration))
-            guard !Task.isCancelled, let self else { return }
-            window?.orderOut(nil)
-            model.glow = nil
-            displayUUID = nil
-            hideTask = nil
+            guard !Task.isCancelled else { return }
+            self?.clear()
         }
+    }
+
+    /// Takes the light away at once, together with the notch's window: the display may be gone.
+    func remove(on uuid: String) {
+        guard uuid == displayUUID else { return }
+        hideTask?.cancel()
+        clear()
+    }
+
+    private func clear() {
+        window?.orderOut(nil)
+        model.isVisible = false
+        model.glow = nil
+        displayUUID = nil
+        hideTask = nil
     }
 
     /// The Dock's whole edge, so that the window stays put while the Dock grows and shrinks. It ends where

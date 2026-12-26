@@ -1043,7 +1043,6 @@ struct ContentView: View {
         .onChange(of: dockGlow, initial: true) { _, glow in
             DockGlowController.shared.update(glow, on: vm.screenUUID, animated: !vm.isDragging)
         }
-        .onDisappear { DockGlowController.shared.update(nil, on: vm.screenUUID, animated: false) }
         .onChange(of: targetSilhouette.edge) { _, edge in turnOutline(to: edge) }
         .onChange(of: coordinator.currentView) { _, newView in
             guard vm.notchState == .open else { return }
