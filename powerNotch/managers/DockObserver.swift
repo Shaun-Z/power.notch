@@ -5,11 +5,17 @@ import AppKit
 /// The functions are private and looked up at run time. On a macOS version where they have not been
 /// checked, or when one of them is missing or fails, every display reports `.unknown`.
 @MainActor
-final class DockObserver {
+final class DockObserver: NSObject {
     static let shared = DockObserver()
 
     /// Called after the Dock moved, changed its size, or was shown or hidden.
     var onChange: (() -> Void)?
+
+    /// Whether the Dock hides by itself, from its own preferences. Unreadable counts as no.
+    private(set) var hidesAutomatically = false
+
+    private static let autohideKey = "autohide"
+    private let dockDefaults = UserDefaults(suiteName: "com.apple.dock")
 
     private typealias MainConnection = @convention(c) () -> Int32
     private typealias GetDockRect = @convention(c) (
@@ -26,7 +32,21 @@ final class DockObserver {
     /// In global coordinates with the origin at the top left of the main display.
     private var report: (rect: CGRect, orientation: Int32)?
 
-    private init() {
+    private override init() {
+        super.init()
+        // The Dock's rect can change before the preference does, so that has to be watched as well.
+        dockDefaults?.addObserver(self, forKeyPath: Self.autohideKey, options: [], context: nil)
+        setUpDockQuery()
+        refresh()
+    }
+
+    nonisolated override func observeValue(
+        forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?
+    ) {
+        DispatchQueue.main.async { DockObserver.shared.refresh(notifying: true) }
+    }
+
+    private func setUpDockQuery() {
         #if DEBUG
         // For trying what the other macOS versions do: launch with `-ignoreDockQuery YES`.
         if UserDefaults.standard.bool(forKey: "ignoreDockQuery") { return }
@@ -48,19 +68,23 @@ final class DockObserver {
                 _ = unsafeBitCast(register, to: RegisterNotifyProc.self)(connection, notify, event, nil)
             }
         }
-        refresh()
     }
 
     /// Reads the Dock again, for example after the displays changed.
     func refresh() { refresh(notifying: false) }
 
     private func refresh(notifying: Bool) {
+        let old = report, wasHiding = hidesAutomatically
+        hidesAutomatically = dockDefaults?.bool(forKey: Self.autohideKey) ?? false
+        defer {
+            if notifying, old?.rect != report?.rect || old?.orientation != report?.orientation || wasHiding != hidesAutomatically {
+                onChange?()
+            }
+        }
         guard let getDockRect else { return }
-        let old = report
         var rect = CGRect.null, reason: Int32 = 0, orientation: Int32 = 0
         let status = getDockRect(connection, &rect, &reason, &orientation)
         report = status == 0 ? (rect, orientation) : nil
-        if notifying, old?.rect != report?.rect || old?.orientation != report?.orientation { onChange?() }
     }
 
     func state(on screen: NSScreen) -> DockState {

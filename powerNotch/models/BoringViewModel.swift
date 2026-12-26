@@ -311,7 +311,7 @@ class BoringViewModel: NSObject, ObservableObject {
         }
         displayArea = NotchDisplayArea(
             size: screen.frame.size, visibleFrame: screen.localRect(fromGlobal: screen.visibleFrame),
-            dock: DockObserver.shared.state(on: screen)
+            dock: DockObserver.shared.state(on: screen), dockHides: DockObserver.shared.hidesAutomatically
         )
     }
 

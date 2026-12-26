@@ -155,6 +155,22 @@ private let origin = NotchClosedPlacement(
     #expect(hidden.dockEdge == nil)
 }
 
+@Test func aDockThatHidesByItselfNeverLiftsThePill() throws {
+    // Whatever the system reports: here a complete Dock.
+    let area = NotchDisplayArea(
+        size: display, visibleFrame: CGRect(x: 0, y: 30, width: 1408, height: 970 - 30 - 78),
+        dock: state(41, 892, 1325, 78, 2), dockHides: true
+    )
+    #expect(area.dockEdge == nil && area.dock == nil)
+    let placed = try #require(Geometry.closedPlacement(
+        record: .init(x: 0.5, y: 0.9, attachedEdge: .bottom, restsOnDock: true), mode: .auto,
+        metrics: pill, area: area, physicalNotch: nil
+    ))
+    #expect(placed.frame.maxY == display.height)
+    #expect(placed.frame.width == pill.notchSize.width)
+    #expect(placed.dockRest == nil)
+}
+
 @Test(arguments: dockEdges) func aPillOnTheDockStaysOnItsStraightPart(edge: NotchEdge) throws {
     let area = try area(edge, from: 300, to: axis(edge) - 300)
     let straight = try #require(area.dock).straightRange
