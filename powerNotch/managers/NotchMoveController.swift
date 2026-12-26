@@ -250,7 +250,12 @@ private struct NotchMoveGuideView: View {
         guard let edge = placement.silhouette.edge else {
             return (NotchShape(topCornerRadius: radius, bottomCornerRadius: radius, islandMorph: 1), placement.frame)
         }
-        return (NotchShape(bottomCornerRadius: edge.isVertical ? radius : nil, edge: edge), placement.frame)
+        let shape = NotchShape(
+            topCornerRadius: placement.dockRest == .dock
+                ? NotchSurfaceMetrics.dockEar(height: placement.bodyFrame.height) : nil,
+            bottomCornerRadius: edge.isVertical ? radius : nil, edge: edge
+        )
+        return (shape, placement.frame)
     }
 
     private func dashed(_ outline: (shape: NotchShape, frame: CGRect)) -> some View {
