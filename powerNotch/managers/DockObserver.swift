@@ -32,6 +32,9 @@ final class DockObserver: NSObject {
     /// In global coordinates with the origin at the top left of the main display.
     private var report: Report?
     private var trust = DockTrust(agrees: false)
+    private var isReadDue = false
+    /// Notices that belong together arrive within this many seconds.
+    private static let noticeWindow = 0.02
 
     private struct Report: Equatable {
         var rect: CGRect
@@ -51,7 +54,7 @@ final class DockObserver: NSObject {
     nonisolated override func observeValue(
         forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?
     ) {
-        DispatchQueue.main.async { DockObserver.shared.dockDidChange() }
+        DispatchQueue.main.async { DockObserver.shared.noticeDidArrive() }
     }
 
     private func setUpDockQuery() {
@@ -70,7 +73,7 @@ final class DockObserver: NSObject {
         if let register = dlsym(handle, "SLSRegisterConnectionNotifyProc") {
             // The event carries the new rect too. Reading it again keeps one way in.
             let notify: NotifyProc = { _, _, _, _ in
-                DispatchQueue.main.async { DockObserver.shared.dockDidChange() }
+                DispatchQueue.main.async { DockObserver.shared.noticeDidArrive() }
             }
             for event in Self.events {
                 _ = unsafeBitCast(register, to: RegisterNotifyProc.self)(connection, notify, event, nil)
@@ -83,6 +86,17 @@ final class DockObserver: NSObject {
         if read() { compareLater(trust.dockDidChange()) }
         guard !hidesAutomatically else { return trust.suspend() }
         if let check = trust.displaysDidChange(agrees: agreesWithVisibleFrames) { compareLater(check) }
+    }
+
+    /// After its size was changed the Dock sends two notices, a few milliseconds apart, and the first rect is
+    /// not the final one. The notch would go to each of them in turn.
+    private func noticeDidArrive() {
+        guard !isReadDue else { return }
+        isReadDue = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.noticeWindow) { [weak self] in
+            self?.isReadDue = false
+            self?.dockDidChange()
+        }
     }
 
     private func dockDidChange() {
