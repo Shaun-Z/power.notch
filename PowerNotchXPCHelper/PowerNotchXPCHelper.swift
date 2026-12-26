@@ -119,6 +119,26 @@ class PowerNotchXPCHelper: NSObject, PowerNotchXPCHelperProtocol {
         reply(false)
     }
 
+    // MARK: - Dock Query Trial
+
+    #if DEBUG
+    private var dockQueryFault = ""
+
+    @objc func setDockQueryFault(_ fault: String) { dockQueryFault = fault }
+    #endif
+
+    @objc func tryDockQuery(with reply: @escaping ([Double]?) -> Void) {
+        #if DEBUG
+        switch dockQueryFault {
+        case "crash": abort()
+        case "error": return reply(nil)
+        case "silence": return
+        default: break
+        }
+        #endif
+        reply(DockQuery()?.read()?.numbers)
+    }
+
     // MARK: - Antigravity CLI Usage Probe
 
     private static func isInteractiveScreenSessionActive() -> Bool {

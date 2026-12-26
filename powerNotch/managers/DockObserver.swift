@@ -1,9 +1,10 @@
 import AppKit
+import Defaults
 
 /// Asks the window server where the Dock is and listens for changes. It needs no permission.
 ///
-/// The functions are private and looked up at run time. On a macOS version where they have not been
-/// checked, or when one of them is missing or fails, every display reports `.unknown`.
+/// The functions are private. Where they may not be used, or when one of them is missing or fails, every
+/// display reports `.unknown`.
 @MainActor
 final class DockObserver: NSObject {
     static let shared = DockObserver()
@@ -23,29 +24,21 @@ final class DockObserver: NSObject {
     private static let iconSizeKey = "largesize", orientationKey = "orientation"
     private let dockDefaults = UserDefaults(suiteName: "com.apple.dock")
 
-    private typealias MainConnection = @convention(c) () -> Int32
-    private typealias GetDockRect = @convention(c) (
-        Int32, UnsafeMutablePointer<CGRect>, UnsafeMutablePointer<Int32>, UnsafeMutablePointer<Int32>
-    ) -> Int32
-    private typealias NotifyProc = @convention(c) (UInt32, UnsafeRawPointer?, Int, UnsafeMutableRawPointer?) -> Void
-    private typealias RegisterNotifyProc = @convention(c) (Int32, NotifyProc, UInt32, UnsafeMutableRawPointer?) -> Int32
+    /// Reads the Dock again at this pace where nothing private tells of its changes.
+    private static let readInterval = 2.0
 
-    /// The Dock was restarted, and the Dock's rect changed.
-    private static let events: [UInt32] = [1200, 1201]
-
-    private var connection: Int32 = 0
-    private var getDockRect: GetDockRect?
-    /// In global coordinates with the origin at the top left of the main display.
-    private var report: Report?
+    private var query: DockQuery?
+    /// False where the system's private notices are not used.
+    private var hasNotices = false
+    private var report: DockQuery.Reply?
+    /// The displays on which a notch is on the Dock.
+    private var followers: Set<String> = []
+    private var displaysAreAsleep = false
+    private var readTimer: Timer?
     private var trust = DockTrust(agrees: false)
     private var isReadDue = false
     /// Notices that belong together arrive within this many seconds.
     private static let noticeWindow = 0.02
-
-    private struct Report: Equatable {
-        var rect: CGRect
-        var orientation: Int32
-    }
 
     private override init() {
         super.init()
@@ -67,33 +60,108 @@ final class DockObserver: NSObject {
     }
 
     private func setUpDockQuery() {
-        #if DEBUG
-        // For trying what the other macOS versions do: launch with `-ignoreDockQuery YES`.
-        if UserDefaults.standard.bool(forKey: "ignoreDockQuery") { return }
-        #endif
         let version = ProcessInfo.processInfo.operatingSystemVersion
-        guard DockQuerySupport.isVerified(major: version.majorVersion, minor: version.minorVersion),
-              let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight", RTLD_LAZY),
-              let mainConnection = dlsym(handle, "SLSMainConnectionID"),
-              let getDockRect = dlsym(handle, "SLSGetDockRectWithOrientation")
-        else { return }
-        connection = unsafeBitCast(mainConnection, to: MainConnection.self)()
-        self.getDockRect = unsafeBitCast(getDockRect, to: GetDockRect.self)
-        if let register = dlsym(handle, "SLSRegisterConnectionNotifyProc") {
+        var support = DockQuerySupport.support(major: version.majorVersion, minor: version.minorVersion)
+        #if DEBUG
+        // For trying what the other macOS versions do: launch with `-ignoreDockQuery YES` or `-tryDockQuery YES`.
+        if UserDefaults.standard.bool(forKey: "ignoreDockQuery") { return }
+        if UserDefaults.standard.bool(forKey: "tryDockQuery"), support == .verified { support = .afterTrial }
+        #endif
+        switch support {
+        case .unsupported: return
+        case .verified:
+            query = DockQuery()
+            hasNotices = true
             // The event carries the new rect too. Reading it again keeps one way in.
-            let notify: NotifyProc = { _, _, _, _ in
+            query?.registerForChanges { _, _, _, _ in
                 DispatchQueue.main.async { DockObserver.shared.noticeDidArrive() }
             }
-            for event in Self.events {
-                _ = unsafeBitCast(register, to: RegisterNotifyProc.self)(connection, notify, event, nil)
+        case .afterTrial:
+            observeDisplaySleep()
+            let system = Self.systemBuild, app = Self.appVersion
+            switch Defaults[.dockQueryTrial]?.result(system: system, app: app) {
+            case true?: query = DockQuery()
+            case false?: return
+            case nil: Task { await tryDockQuery(system: system, app: app) }
             }
         }
     }
+
+    /// Lets the helper make the call once. Until it has, the app does not.
+    private func tryDockQuery(system: String, app: String) async {
+        let answer = await XPCHelperClient.shared.tryDockQuery()
+        let displays = NSScreen.screens.compactMap(Self.bounds)
+        let passed = DockQueryTrial.passes(answer, displays: displays)
+        NSLog("Dock query trial: \(passed.map { $0 ? "passed" : "failed" } ?? "no answer")")
+        guard let passed else { return }
+        Defaults[.dockQueryTrial] = DockQueryTrial(system: system, app: app, passed: passed)
+        guard passed else { return }
+        query = DockQuery()
+        dockDidChange()
+    }
+
+    private static var systemBuild: String {
+        var size = 0
+        guard sysctlbyname("kern.osversion", nil, &size, nil, 0) == 0, size > 0 else { return "" }
+        var build = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("kern.osversion", &build, &size, nil, 0) == 0 else { return "" }
+        return String(cString: build)
+    }
+
+    private static var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        return "\(info?["CFBundleShortVersionString"] ?? "") (\(info?["CFBundleVersion"] ?? ""))"
+    }
+
+    // MARK: - Without private notices
+
+    /// The public notice may not come when only the Dock's length changes, so it is read now and then while a
+    /// notch is on it.
+    func follow(on uuid: String, _ isOnDock: Bool) {
+        if isOnDock { followers.insert(uuid) } else { followers.remove(uuid) }
+        updateReadTimer()
+    }
+
+    /// For the start of a drag.
+    func readWithoutNotice() {
+        if query != nil, !hasNotices { dockDidChange() }
+    }
+
+    private func updateReadTimer() {
+        let isNeeded = query != nil && !hasNotices && !followers.isEmpty && !displaysAreAsleep && !hidesAutomatically
+        guard isNeeded != (readTimer != nil) else { return }
+        readTimer?.invalidate()
+        readTimer = nil
+        guard isNeeded else { return }
+        let timer = Timer(timeInterval: Self.readInterval, repeats: true) { _ in
+            MainActor.assumeIsolated { DockObserver.shared.dockDidChange() }
+        }
+        timer.tolerance = Self.readInterval / 4
+        RunLoop.main.add(timer, forMode: .common)
+        readTimer = timer
+        // The Dock may have changed while nobody looked. The caller is still busy with its own layout.
+        DispatchQueue.main.async { DockObserver.shared.dockDidChange() }
+    }
+
+    private func observeDisplaySleep() {
+        let center = NSWorkspace.shared.notificationCenter
+        for (name, isAsleep) in [(NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.screensDidWakeNotification, false)] {
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    DockObserver.shared.displaysAreAsleep = isAsleep
+                    DockObserver.shared.updateReadTimer()
+                }
+            }
+        }
+    }
+
+    // MARK: - Reading
 
     /// Reads the Dock again after the displays or their visible frames changed.
     func refresh() {
         if read() { compareLater(trust.dockDidChange()) }
         readPreferences()
+        updateReadTimer()
         guard !hidesAutomatically else { return trust.suspend() }
         if let check = trust.displaysDidChange(agrees: agreesWithVisibleFrames) { compareLater(check) }
     }
@@ -113,6 +181,7 @@ final class DockObserver: NSObject {
         let hasMoved = read(), hasNewPreferences = readPreferences()
         if hasMoved { compareLater(trust.dockDidChange()) }
         if hasMoved || hasNewPreferences { onChange?() }
+        updateReadTimer()
     }
 
     /// What does not say anything about where the Dock is now.
@@ -136,22 +205,8 @@ final class DockObserver: NSObject {
     private func read() -> Bool {
         let old = (report, hidesAutomatically)
         hidesAutomatically = dockDefaults?.bool(forKey: Self.autohideKey) ?? false
-        report = queryDock()
+        report = query?.read()
         return old != (report, hidesAutomatically)
-    }
-
-    private func queryDock() -> Report? {
-        guard let getDockRect else { return nil }
-        // More room than the function fills today, so that a later version which writes more cannot do harm.
-        let room = 256
-        let buffer = UnsafeMutableRawPointer.allocate(byteCount: 3 * room, alignment: 16)
-        defer { buffer.deallocate() }
-        buffer.initializeMemory(as: UInt8.self, repeating: 0, count: 3 * room)
-        let rect = buffer.bindMemory(to: CGRect.self, capacity: 1)
-        let reason = (buffer + room).bindMemory(to: Int32.self, capacity: 1)
-        let orientation = (buffer + 2 * room).bindMemory(to: Int32.self, capacity: 1)
-        guard getDockRect(connection, rect, reason, orientation) == 0 else { return nil }
-        return Report(rect: rect.pointee, orientation: orientation.pointee)
     }
 
     private var agreesWithVisibleFrames: Bool {
@@ -176,19 +231,19 @@ final class DockObserver: NSObject {
         trust.isTrusted ? reportedState(on: screen) : .unknown
     }
 
+    /// In the coordinates of the reports.
+    private static func bounds(of screen: NSScreen) -> CGRect? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+            .map { CGDisplayBounds(CGDirectDisplayID($0.uint32Value)) }
+    }
+
     private func reportedState(on screen: NSScreen) -> DockState {
-        guard let report,
-              let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-        else { return .unknown }
+        guard let report, let display = Self.bounds(of: screen) else { return .unknown }
         if DockPanel.isHidden(reported: report.rect, orientation: report.orientation) { return .absent }
-        let display = CGDisplayBounds(CGDirectDisplayID(number.uint32Value))
         // The Dock is on one display only.
         let center = CGPoint(x: report.rect.midX, y: report.rect.midY)
         let isElsewhere = NSScreen.screens.contains { other in
-            guard other != screen,
-                  let id = other.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-            else { return false }
-            return CGDisplayBounds(CGDirectDisplayID(id.uint32Value)).contains(center)
+            other != screen && Self.bounds(of: other)?.contains(center) == true
         }
         if isElsewhere { return .absent }
         return DockPanel.state(

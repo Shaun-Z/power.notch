@@ -165,6 +165,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func removeWindow(forUUID uuid: String) {
         if let viewModel = viewModels[uuid] { NotchMoveController.shared.cancel(for: viewModel) }
         DockGlowController.shared.remove(on: uuid)
+        DockObserver.shared.follow(on: uuid, false)
         if let window = windows.removeValue(forKey: uuid) {
             window.close()
             NotchSpaceManager.shared.notchSpace.windows.remove(window)

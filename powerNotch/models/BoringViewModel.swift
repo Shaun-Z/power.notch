@@ -164,6 +164,7 @@ class BoringViewModel: NSObject, ObservableObject {
                 withAnimation(.smooth) {
                     self?.hideOnClosed = shouldHide
                 }
+                self?.updateDockFollowing()
             }
             .store(in: &cancellables)
 
@@ -330,6 +331,14 @@ class BoringViewModel: NSObject, ObservableObject {
         let isRaised = notchState == .open || closingTask != nil || isInMoveMode
         let screen = isMoved ? NSScreen.screens.first { $0.displayUUID == screenUUID } : nil
         dockLayer.update(pill: isRaised ? nil : windowLayout?.closed.frame, area: displayArea, on: screen)
+        updateDockFollowing()
+    }
+
+    private func updateDockFollowing() {
+        guard let screenUUID else { return }
+        let rest = windowLayout?.closed.dockRest
+        let isShown = notchState == .open || !hideOnClosed
+        DockObserver.shared.follow(on: screenUUID, isShown && dockPanel != nil && (rest == .dock || rest == .above))
     }
 
     private func updateDisplayArea() {
@@ -511,6 +520,7 @@ class BoringViewModel: NSObject, ObservableObject {
               let screen = screenUUID.flatMap({ NSScreen.screen(withUUID: $0) }),
               let origin = originPlacement
         else { return false }
+        if !isDragging { DockObserver.shared.readWithoutNotice() }
         // The Dock may have sent the pill on its way before it was grabbed.
         cancelGlide()
         let metrics = layoutMetrics

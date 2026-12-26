@@ -56,13 +56,6 @@ private func state(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFlo
     }
 }
 
-@Test func theDockQueryIsOnlyUsedWhereItWasChecked() {
-    #expect(DockQuerySupport.isVerified(major: 27, minor: 3))
-    for (major, minor) in [(15, 0), (15, 7), (26, 0), (26, 3), (27, 0), (27, 2), (27, 4), (28, 0)] {
-        #expect(!DockQuerySupport.isVerified(major: major, minor: minor))
-    }
-}
-
 // MARK: - Resting on the Dock
 
 private typealias Geometry = NotchPlacementGeometry

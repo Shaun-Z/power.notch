@@ -226,12 +226,63 @@ enum DockLayering {
     }
 }
 
-/// The macOS versions on which the private Dock query has been checked against what is on the screen.
-/// Everywhere else the notch only uses the public visible frame.
-enum DockQuerySupport {
-    private static let verified: Set<[Int]> = [[27, 3]]
+/// The macOS versions on which the private Dock query may be used. Everywhere else the notch only has the
+/// public visible frame. This is the one place to change after a new macOS version was checked.
+enum DockQuerySupport: Equatable, Sendable {
+    /// It was checked against what is on the screen.
+    case verified
+    /// The helper has to try the call first, where a crash does no harm. Private notices are not used.
+    case afterTrial
+    case unsupported
 
-    static func isVerified(major: Int, minor: Int) -> Bool { verified.contains([major, minor]) }
+    static func support(major: Int, minor: Int) -> DockQuerySupport {
+        switch (major, minor) {
+        case (27, 3): .verified
+        case (27, 4...): .afterTrial
+        default: .unsupported
+        }
+    }
+}
+
+/// What came of trying the query on one build of macOS. A new version of the app may try once more.
+struct DockQueryTrial: Codable, Equatable, Sendable {
+    /// The build of macOS and the version of the app.
+    var system: String
+    var app: String
+    var passed: Bool
+
+    /// The helper gets this many seconds.
+    static let timeLimit = 5.0
+
+    enum Answer: Equatable, Sendable {
+        /// `nil` when the call failed.
+        case reply(DockQuery.Reply?)
+        /// The helper went away before it answered.
+        case crashed
+        /// It could not be started, or it did not answer in time.
+        case none
+    }
+
+    /// `nil` when the call has not been tried here yet.
+    func result(system: String, app: String) -> Bool? {
+        self.system == system && self.app == app ? passed : nil
+    }
+
+    /// `nil` when nothing was learned, so that the next launch tries again.
+    /// - Parameter displays: in the same coordinates as the reply.
+    static func passes(_ answer: Answer, displays: [CGRect]) -> Bool? {
+        switch answer {
+        case .none: return nil
+        case .crashed, .reply(nil): return false
+        case .reply(let reply?):
+            return displays.contains { display in
+                DockPanel.state(
+                    reported: reply.rect.offsetBy(dx: -display.minX, dy: -display.minY),
+                    orientation: reply.orientation, displaySize: display.size
+                ) != .unknown
+            }
+        }
+    }
 }
 
 /// How the glass color fades out where a notch meets the Dock.
