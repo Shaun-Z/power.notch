@@ -488,27 +488,30 @@ struct NotchCardSurface: AnimatableModifier {
     var edge: NotchEdge = .top
     /// How far the flat side covers the Dock, which keeps the clicks there.
     var dockOverlap: CGFloat = 0
+    /// How much of the band the glass may paint around the outline has to be left out.
+    var glassOverhang = EdgeInsets()
 
     /// The ears of a left or right outline stand out above and below the content, growing as it morphs.
     private var sideEar: CGFloat { edge.isVertical ? topCornerRadius * (1 - islandMorph) : 0 }
 
     var animatableData: AnimatablePair<
         AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>,
-        AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>
+        AnimatablePair<AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>, EdgeInsets.AnimatableData>
     > {
         get {
             .init(
                 .init(openProgress, .init(closedWidth, openWidth)),
-                .init(topCornerRadius, .init(bottomCornerRadius, islandMorph))
+                .init(.init(topCornerRadius, .init(bottomCornerRadius, islandMorph)), glassOverhang.animatableData)
             )
         }
         set {
             openProgress = min(1, max(0, newValue.first.first))
             closedWidth = max(0, newValue.first.second.first)
             openWidth = max(0, newValue.first.second.second)
-            topCornerRadius = max(0, newValue.second.first)
-            bottomCornerRadius = max(0, newValue.second.second.first)
-            islandMorph = min(1, max(0, newValue.second.second.second))
+            topCornerRadius = max(0, newValue.second.first.first)
+            bottomCornerRadius = max(0, newValue.second.first.second.first)
+            islandMorph = min(1, max(0, newValue.second.first.second.second))
+            glassOverhang.animatableData = newValue.second.second
         }
     }
 
@@ -557,7 +560,8 @@ struct NotchCardSurface: AnimatableModifier {
                     physicalNotchSize: physicalNotchSize,
                     isVisible: isVisible,
                     showRim: false,
-                    edge: edge
+                    edge: edge,
+                    overhang: glassOverhang
                 )
             }
             .overlay {
@@ -655,6 +659,18 @@ struct HardwareNotchInkTransition: View, Animatable {
     }
 }
 
+private struct InsetRectangle: Shape {
+    let insets: EdgeInsets
+
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(
+            x: rect.minX + insets.leading, y: rect.minY + insets.top,
+            width: max(0, rect.width - insets.leading - insets.trailing),
+            height: max(0, rect.height - insets.top - insets.bottom)
+        ))
+    }
+}
+
 /// Native dark transparent Liquid Glass for the notch / Dynamic Island silhouette.
 /// A localized ink bloom blends the physical notch into the glass. Side and bottom
 /// refraction remain visible when top reflections are hidden.
@@ -684,6 +700,10 @@ struct NotchGlassBackground: View {
     var themeColor: NSColor = .white
     var showRim: Bool = true
     var edge: NotchEdge = .top
+    var overhang = EdgeInsets()
+
+    /// How far the glass may paint around the outline.
+    static let bleed: CGFloat = 16
 
     /// Continuous suppression factor (`0` = full 360° Dynamic Island glass edge, `1` = top bezel
     /// specular line suppressed against screen top edge / physical hardware notch).
@@ -717,7 +737,7 @@ struct NotchGlassBackground: View {
                         // specular band only while flush against the top bezel (`suppression -> 1`).
                         // On another edge the band follows the flat side.
                         GeometryReader { geometry in
-                            let pad: CGFloat = 16
+                            let pad = Self.bleed
                             let depth = max(1, edge.depth(of: geometry.size) + pad * 2)
                             let cutStop = min(1, (pad + 2) / depth)
                             let edgeStop = max(0, cutStop - 0.5 / depth)
@@ -743,6 +763,7 @@ struct NotchGlassBackground: View {
                                     width: max(1, geometry.size.width + pad * 2),
                                     height: max(1, geometry.size.height + pad * 2)
                                 )
+                                .clipShape(InsetRectangle(insets: overhang))
                                 .offset(x: -pad, y: -pad)
                         }
                     }

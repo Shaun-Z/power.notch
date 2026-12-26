@@ -763,6 +763,16 @@ enum NotchPlacementGeometry {
         )
     }
 
+    /// How much of a band of `reach` points around the pill lies outside the display. The window does not
+    /// cut that off while dragging, and it would show on the next display.
+    static func overhang(around pill: CGRect, reach: CGFloat, displaySize: CGSize) -> NotchEdgeInsets {
+        func beyond(_ distance: CGFloat) -> CGFloat { min(reach, max(0, reach - distance)) }
+        return NotchEdgeInsets(
+            top: beyond(pill.minY), bottom: beyond(displaySize.height - pill.maxY),
+            left: beyond(pill.minX), right: beyond(displaySize.width - pill.maxX)
+        )
+    }
+
     /// The layout while the pill follows the pointer.
     static func dragLayout(
         _ placement: NotchClosedPlacement,

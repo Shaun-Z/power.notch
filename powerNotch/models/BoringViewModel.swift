@@ -501,6 +501,17 @@ class BoringViewModel: NSObject, ObservableObject {
         return snapped
     }
 
+    /// How much of a band around the dragged pill would show on the next display.
+    func dragOverhang(reach: CGFloat) -> EdgeInsets {
+        guard isDragging, let pill = windowLayout?.closed.frame,
+              let screen = screenUUID.flatMap({ NSScreen.screen(withUUID: $0) })
+        else { return EdgeInsets() }
+        let overhang = NotchPlacementGeometry.overhang(around: pill, reach: reach, displaySize: screen.frame.size)
+        return EdgeInsets(
+            top: overhang.top, leading: overhang.left, bottom: overhang.bottom, trailing: overhang.right
+        )
+    }
+
     private var startAnchor: NotchDragAnchor {
         guard let closed = windowLayout?.closed else { return .origin }
         return closed.edge.map(NotchDragAnchor.edge) ?? .free

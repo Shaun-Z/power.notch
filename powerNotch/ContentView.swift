@@ -739,7 +739,8 @@ struct ContentView: View {
                         themeColor: resolvedFluidMusicRimColor,
                         showsMoveOutline: vm.isInMoveMode,
                         edge: outlineEdge,
-                        dockOverlap: silhouette == .island ? 0 : vm.windowLayout?.dockOverlap ?? 0
+                        dockOverlap: silhouette == .island ? 0 : vm.windowLayout?.dockOverlap ?? 0,
+                        glassOverhang: vm.dragOverhang(reach: NotchGlassBackground.bleed)
                     ))
                     .conditionalModifier(!liquidGlassNotch) { view in
                         view

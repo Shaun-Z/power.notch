@@ -744,6 +744,20 @@ private func dockArea(_ size: CGSize = external, bottom: CGFloat = 0, left: CGFl
     }
 }
 
+@Test func nothingAroundADraggedPillReachesTheNextDisplay() {
+    let display = CGSize(width: 1440, height: 900)
+    func overhang(_ x: CGFloat, _ y: CGFloat) -> NotchEdgeInsets {
+        Geometry.overhang(around: CGRect(x: x, y: y, width: 200, height: 32), reach: 16, displaySize: display)
+    }
+    #expect(overhang(600, 400) == NotchEdgeInsets())
+    #expect(overhang(1240, 400) == NotchEdgeInsets(right: 16))
+    #expect(overhang(1230, 400) == NotchEdgeInsets(right: 6))
+    #expect(overhang(0, 868) == NotchEdgeInsets(bottom: 16, left: 16))
+    #expect(overhang(600, 4) == NotchEdgeInsets(top: 12))
+    // Never more than the band itself.
+    #expect(overhang(-40, 400) == NotchEdgeInsets(left: 16))
+}
+
 private struct SeededGenerator: RandomNumberGenerator {
     var state: UInt64
 
