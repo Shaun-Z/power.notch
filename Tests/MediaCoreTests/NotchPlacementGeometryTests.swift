@@ -196,7 +196,7 @@ private func dockArea(_ size: CGSize = external, bottom: CGFloat = 0, left: CGFl
         let window = CGSize(width: 720, height: 276)
         #expect(Geometry.originFrame(displaySize: size, surfaceSize: window)
             == CGRect(x: size.width / 2 - 360, y: 0, width: 720, height: 276))
-        #expect(Geometry.dropRegion(pill: nil, displaySize: size, openSize: CGSize(width: 640, height: 226))
+        #expect(Geometry.dropRegion(closed: nil, area: area(size), openSize: CGSize(width: 640, height: 226))
             == CGRect(x: size.width / 2 - 320, y: 0, width: 640, height: 226))
     }
     #expect(Geometry.originFrame(displaySize: external, surfaceSize: pillMetrics.islandSize, verticalOffset: -12).minY == -12)
@@ -563,28 +563,10 @@ private func dockArea(_ size: CGSize = external, bottom: CGFloat = 0, left: CGFl
 
 @Test func theMovedDropRegionHugsThePill() {
     let openSize = CGSize(width: 640, height: 226)
-    #expect(Geometry.dropRegion(pill: CGRect(x: 500, y: 500, width: 200, height: 30), displaySize: external, openSize: openSize)
+    #expect(Geometry.dropRegion(closed: .init(frame: CGRect(x: 500, y: 500, width: 200, height: 30), silhouette: .island), area: area(), openSize: openSize)
         == CGRect(x: 480, y: 480, width: 240, height: 70))
-    #expect(Geometry.dropRegion(pill: CGRect(x: 0, y: 500, width: 200, height: 30), displaySize: external, openSize: openSize)
+    #expect(Geometry.dropRegion(closed: .init(frame: CGRect(x: 0, y: 500, width: 200, height: 30), silhouette: .island), area: area(), openSize: openSize)
         == CGRect(x: 0, y: 480, width: 220, height: 70))
-}
-
-@Test func theLocalDropRegionIsRelativeToTheWindowAndStaysInside() throws {
-    for (x, y) in [(0.5, 0.5), (0.0, 0.5), (1.0, 1.0), (0.3, 0.97)] {
-        let layout = try #require(Geometry.windowLayout(
-            record: .init(x: x, y: y, attachedEdge: nil), mode: .island,
-            closedMetrics: pillMetrics, cardMetrics: cardMetrics, area: area(),
-            physicalNotch: nil, windowMargin: CGSize(width: 18, height: 26)
-        ))
-        let onDisplay = Geometry.dropRegion(
-            pill: layout.closed.frame, displaySize: external, openSize: cardMetrics.islandSize
-        )
-        let local = layout.localDropRegion
-        #expect(contains(CGRect(origin: .zero, size: layout.windowFrame.size), local))
-        // The same place as the region that opens the notch, as far as the window reaches.
-        #expect(local.offsetBy(dx: layout.windowFrame.minX, dy: layout.windowFrame.minY)
-            == onDisplay.intersection(layout.windowFrame))
-    }
 }
 
 @Test func windowsContainTheirContentAnywhereOnScreen() throws {

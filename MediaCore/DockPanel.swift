@@ -198,22 +198,15 @@ enum DockLayering {
 
         /// `nil` when no icon can reach the closed notch, or when the notch has to stay where it is.
         init?(pill: CGRect, area: NotchDisplayArea, iconSize: CGFloat, menuBarHeight: CGFloat) {
-            guard let edge = area.dockEdge, !coversMenuBar(pill, height: menuBarHeight) else { return nil }
+            guard let edge = area.dockEdge, let dock = area.dockRect, !coversMenuBar(pill, height: menuBarHeight) else { return nil }
             let iconSize = iconSize.isFinite && iconSize > 0 ? iconSize : largestIcon
             let length = edge.isVertical ? area.size.height : area.size.width
-            let ends = area.dock?.ends ?? (start: 0, end: length)
-            func strip(_ depth: CGFloat, from start: CGFloat, to end: CGFloat) -> CGRect {
-                switch edge {
-                case .left: CGRect(x: 0, y: start, width: depth, height: end - start)
-                case .right: CGRect(x: area.size.width - depth, y: start, width: depth, height: end - start)
-                case .bottom, .top: CGRect(x: start, y: area.size.height - depth, width: end - start, height: depth)
-                }
-            }
-            dock = strip(area.insets[edge], from: ends.start, to: ends.end)
+            self.dock = dock
             // The Dock grows at both ends as well.
-            icons = strip(
-                max(area.insets[edge], iconSize + iconMargin),
-                from: max(0, ends.start - iconSize), to: min(length, ends.end + iconSize)
+            icons = area.strip(
+                on: edge, depth: max(area.insets[edge], iconSize + iconMargin),
+                from: max(0, (edge.isVertical ? dock.minY : dock.minX) - iconSize),
+                to: min(length, (edge.isVertical ? dock.maxY : dock.maxX) + iconSize)
             )
             guard icons.intersects(pill) else { return nil }
         }

@@ -1461,7 +1461,7 @@ struct ContentView: View {
     @ViewBuilder
     var dragDetector: some View {
         if Defaults[.boringShelf] && vm.notchState == .closed && !coordinator.isScreenLocked && !vm.isInMoveMode {
-            let region = vm.windowLayout?.localDropRegion
+            let region = vm.windowDropRegion
             Color.clear
                 .frame(maxWidth: region?.width ?? .infinity, maxHeight: region?.height ?? .infinity)
                 .contentShape(Rectangle())

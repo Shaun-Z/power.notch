@@ -211,7 +211,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // At the origin this is where an open notch would be; elsewhere it hugs the closed notch.
         let notchRegion = viewModels[uuid]?.dropRegion(on: screen)
             ?? screen.globalRect(fromLocal: NotchPlacementGeometry.dropRegion(
-                pill: nil, displaySize: screen.frame.size, openSize: openNotchSize
+                closed: nil, area: .init(size: screen.frame.size), openSize: openNotchSize
             ))
 
         let detector = DragDetector(notchRegion: notchRegion)
@@ -260,9 +260,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self.dragDetectors[uuid]?.notchRegion = viewModel.dropRegion(on: screen)
         }
 
-        let updateLevel = { [weak window, weak viewModel] in
+        let updateLevel = { [weak self, weak window, weak viewModel] in
             guard let window, let viewModel else { return }
             window.level = viewModel.isBelowDock ? NotchDockLayer.levelBelowDock : NotchDockLayer.normalLevel
+            self?.updateDropRegion(of: viewModel)
         }
         viewModel.onDockLayerChange = updateLevel
         updateLevel()
@@ -449,7 +450,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func dockDidChange() {
-        viewModels.values.forEach { $0.displayAreaDidChange() }
+        viewModels.values.forEach {
+            $0.displayAreaDidChange()
+            // The Dock can change without moving the notch.
+            updateDropRegion(of: $0)
+        }
+    }
+
+    private func updateDropRegion(of viewModel: BoringViewModel) {
+        guard let uuid = viewModel.screenUUID, let screen = NSScreen.screen(withUUID: uuid) else { return }
+        dragDetectors[uuid]?.notchRegion = viewModel.dropRegion(on: screen)
     }
 
     private func frames(of screens: [NSScreen]) -> [String: CGRect] {

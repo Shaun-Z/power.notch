@@ -78,7 +78,11 @@ class BoringViewModel: NSObject, ObservableObject {
 
     /// Called after the notch's window has to go below the Dock's or come back above it.
     var onDockLayerChange: (() -> Void)?
-    private lazy var dockLayer = NotchDockLayer { [weak self] in self?.onDockLayerChange?() }
+    private lazy var dockLayer = NotchDockLayer { [weak self] isBelowDock in
+        self?.isBelowDock = isBelowDock
+        self?.onDockLayerChange?()
+    }
+    @Published private(set) var isBelowDock = false
     /// Set until the card has closed.
     private var closingTask: Task<Void, Never>?
 
@@ -323,8 +327,6 @@ class BoringViewModel: NSObject, ObservableObject {
         { panel = shown }
         if dockPanel != panel { dockPanel = panel }
     }
-
-    var isBelowDock: Bool { dockLayer.isBelowDock }
 
     /// An open card, and a pill that can be dragged, stay above the Dock.
     private func updateDockLayer() {
@@ -618,9 +620,22 @@ class BoringViewModel: NSObject, ObservableObject {
 
     /// Where a file drag opens the notch, in global coordinates.
     func dropRegion(on screen: NSScreen) -> CGRect {
-        screen.globalRect(fromLocal: NotchPlacementGeometry.dropRegion(
-            pill: windowLayout?.closed.frame, displaySize: screen.frame.size, openSize: openNotchSize
+        // Below the Dock only the window itself can tell whether a file is on the pill or on the Dock.
+        isBelowDock ? .null : screen.globalRect(fromLocal: NotchPlacementGeometry.dropRegion(
+            closed: windowLayout?.closed, area: displayArea ?? .init(size: screen.frame.size), openSize: openNotchSize
         ))
+    }
+
+    /// Where a moved notch's window takes files, in its own coordinates.
+    var windowDropRegion: CGRect? {
+        guard let layout = windowLayout, let screen = screenUUID.flatMap({ NSScreen.screen(withUUID: $0) })
+        else { return nil }
+        return NotchPlacementGeometry.dropRegion(
+            closed: layout.closed, area: displayArea ?? .init(size: screen.frame.size), openSize: openNotchSize,
+            isBelowDock: isBelowDock
+        )
+        .intersection(layout.windowFrame)
+        .offsetBy(dx: -layout.windowFrame.minX, dy: -layout.windowFrame.minY)
     }
 
     /// How far the surface is from the top center of the display.

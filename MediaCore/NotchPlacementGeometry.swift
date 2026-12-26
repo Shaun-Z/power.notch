@@ -193,6 +193,24 @@ struct NotchDisplayArea: Equatable, Sendable {
     /// The edge the Dock is on.
     var dockEdge: NotchEdge? { [.bottom, .left, .right].first { insets[$0] > 0 } }
 
+    /// All of the display that the Dock takes up. Without its outline that is the whole strip along its edge.
+    var dockRect: CGRect? {
+        dockEdge.map { edge in
+            let ends = dock?.ends ?? (start: 0, end: edge.isVertical ? size.height : size.width)
+            return strip(on: edge, depth: insets[edge], from: ends.start, to: ends.end)
+        }
+    }
+
+    /// The part of the display along `edge`, between two positions on it.
+    func strip(on edge: NotchEdge, depth: CGFloat, from start: CGFloat, to end: CGFloat) -> CGRect {
+        switch edge {
+        case .left: CGRect(x: 0, y: start, width: depth, height: end - start)
+        case .right: CGRect(x: size.width - depth, y: start, width: depth, height: end - start)
+        case .top: CGRect(x: start, y: 0, width: end - start, height: depth)
+        case .bottom: CGRect(x: start, y: size.height - depth, width: end - start, height: depth)
+        }
+    }
+
     /// How a pill deals with the Dock on its edge, from where its center is along that edge.
     /// - Parameters:
     ///   - length: the pill's length along the edge next to the Dock, ears included.
@@ -462,14 +480,6 @@ struct NotchWindowLayout: Equatable, Sendable {
     var windowFrame: CGRect
     /// How far the flat side covers the Dock. Clicks there still belong to the Dock.
     var dockOverlap: CGFloat = 0
-
-    /// The file drop region in the window's own coordinates.
-    var localDropRegion: CGRect {
-        closed.frame
-            .insetBy(dx: -NotchPlacementGeometry.dropRegionPadding, dy: -NotchPlacementGeometry.dropRegionPadding)
-            .intersection(windowFrame)
-            .offsetBy(dx: -windowFrame.minX, dy: -windowFrame.minY)
-    }
 
     /// The layout to animate towards when the notch glides to another place. The window covers the whole
     /// way, and the surface keeps the side it is pinned to until it has arrived.
@@ -967,11 +977,31 @@ enum NotchPlacementGeometry {
         return point.x >= minX && point.x <= maxX && point.y >= top && point.y <= bottom
     }
 
-    /// Where a file drag opens the notch. At the origin this is the area of the open card.
-    static func dropRegion(pill: CGRect?, displaySize: CGSize, openSize: CGSize) -> CGRect {
-        guard let pill else { return originFrame(displaySize: displaySize, surfaceSize: openSize) }
-        return pill.insetBy(dx: -dropRegionPadding, dy: -dropRegionPadding)
-            .intersection(CGRect(origin: .zero, size: displaySize))
+    /// Where a file drag opens the notch. At the origin this is the area of the open card. Elsewhere it is the
+    /// pill and a margin around it, which leaves out the Dock: its icons take files as well.
+    /// - Parameter isBelowDock: the pill's window is below the Dock's. Nothing around the pill counts then.
+    static func dropRegion(
+        closed: NotchClosedPlacement?, area: NotchDisplayArea, openSize: CGSize, isBelowDock: Bool = false
+    ) -> CGRect {
+        guard let closed else { return originFrame(displaySize: area.size, surfaceSize: openSize) }
+        let pill = closed.frame
+        // Next to a Dock whose ends are not known, any margin could reach into it.
+        if isBelowDock || (closed.dockRest == .beside && area.dock == nil) { return pill }
+        let region = pill.insetBy(dx: -dropRegionPadding, dy: -dropRegionPadding)
+            .intersection(CGRect(origin: .zero, size: area.size))
+        guard let dock = area.dockRect, region.intersects(dock) else { return region }
+        // The side of the Dock that most of the pill is on.
+        let sides = [
+            CGRect(x: region.minX, y: region.minY, width: region.width, height: max(0, dock.minY - region.minY)),
+            CGRect(x: region.minX, y: region.minY, width: max(0, dock.minX - region.minX), height: region.height),
+            CGRect(x: dock.maxX, y: region.minY, width: max(0, region.maxX - dock.maxX), height: region.height),
+            CGRect(x: region.minX, y: dock.maxY, width: region.width, height: max(0, region.maxY - dock.maxY)),
+        ]
+        func share(_ side: CGRect) -> CGFloat {
+            let common = side.intersection(pill)
+            return common.isNull ? 0 : common.width * common.height
+        }
+        return sides.max { share($0) < share($1) } ?? region
     }
 
     /// One window frame for the closed and open states, so the window stays still while the card opens.

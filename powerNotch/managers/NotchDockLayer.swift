@@ -8,15 +8,15 @@ final class NotchDockLayer {
     static let levelBelowDock = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)
 
     private(set) var isBelowDock = false {
-        didSet { if isBelowDock != oldValue { onChange() } }
+        didSet { if isBelowDock != oldValue { onChange(isBelowDock) } }
     }
 
-    private let onChange: () -> Void
+    private let onChange: (Bool) -> Void
     private var magnification: DockLayering.Magnification?
     private var screen: NSScreen?
     private var monitors: [Any] = []
 
-    init(onChange: @escaping () -> Void) { self.onChange = onChange }
+    init(onChange: @escaping (Bool) -> Void) { self.onChange = onChange }
 
     deinit { monitors.forEach(NSEvent.removeMonitor) }
 

@@ -640,3 +640,49 @@ private func isBelowHidingDock(_ pill: CGRect, _ edge: NotchEdge?, menuBar: CGFl
         #expect(visibleEdge == dock.thickness - NotchDisplayArea.dockOverlap + NotchDisplayArea.dockTuck)
     }
 }
+
+// MARK: - Dropping files
+
+private func dropRegion(
+    _ frame: CGRect, _ rest: NotchDockRest?, _ area: NotchDisplayArea, isBelowDock: Bool = false
+) -> CGRect {
+    NotchPlacementGeometry.dropRegion(
+        closed: .init(frame: frame, silhouette: .island, dockRest: rest), area: area,
+        openSize: CGSize(width: 640, height: 226), isBelowDock: isBelowDock
+    )
+}
+
+@Test func filesForTheDockDoNotOpenTheNotch() {
+    let area = NotchDisplayArea(size: display, visibleFrame: .zero, dock: state(361, 922, 686, 48, 2))
+    let onDock = CGRect(x: 600, y: 895, width: 200, height: 30)
+    // On the Dock, floating above it, and next to it.
+    #expect(dropRegion(onDock, .dock, area) == CGRect(x: 580, y: 875, width: 240, height: 47))
+    #expect(dropRegion(CGRect(x: 600, y: 886, width: 200, height: 30), .above, area)
+        == CGRect(x: 580, y: 866, width: 240, height: 56))
+    #expect(dropRegion(CGRect(x: 144, y: 940, width: 210, height: 30), .beside, area)
+        == CGRect(x: 124, y: 920, width: 238, height: 50))
+    #expect(dropRegion(CGRect(x: 1054, y: 940, width: 210, height: 30), .beside, area)
+        == CGRect(x: 1046, y: 920, width: 238, height: 50))
+    // Below the Dock only the pill itself counts.
+    #expect(dropRegion(onDock, .dock, area, isBelowDock: true) == onDock)
+    // Away from it nothing changes.
+    #expect(dropRegion(CGRect(x: 600, y: 400, width: 200, height: 30), nil, area)
+        == CGRect(x: 580, y: 380, width: 240, height: 70))
+}
+
+@Test func filesStayOutOfADockThatIsOnlyKnownAsALine() {
+    let area = NotchDisplayArea(size: display, visibleFrame: CGRect(x: 0, y: 30, width: 1408, height: 892))
+    #expect(dropRegion(CGRect(x: 600, y: 895, width: 200, height: 30), .dock, area)
+        == CGRect(x: 580, y: 875, width: 240, height: 47))
+    let beside = CGRect(x: 0, y: 940, width: 200, height: 30)
+    #expect(dropRegion(beside, .beside, area) == beside)
+}
+
+@Test func aSideDockKeepsItsFiles() {
+    let left = NotchDisplayArea(size: display, visibleFrame: .zero, dock: state(0, 58, 56, 884, 3))
+    #expect(dropRegion(CGRect(x: 53, y: 400, width: 200, height: 42), .dock, left)
+        == CGRect(x: 56, y: 380, width: 217, height: 82))
+    let right = NotchDisplayArea(size: display, visibleFrame: .zero, dock: state(1352, 58, 56, 884, 4))
+    #expect(dropRegion(CGRect(x: 1155, y: 400, width: 200, height: 42), .dock, right)
+        == CGRect(x: 1135, y: 380, width: 217, height: 82))
+}
