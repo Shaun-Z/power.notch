@@ -562,6 +562,7 @@ struct NotchCardSurface: AnimatableModifier {
                     isVisible: isVisible,
                     showRim: false,
                     edge: edge,
+                    restsOnDock: dockOverlap > 0,
                     overhang: glassOverhang
                 )
             }
@@ -701,6 +702,8 @@ struct NotchGlassBackground: View {
     var themeColor: NSColor = .white
     var showRim: Bool = true
     var edge: NotchEdge = .top
+    /// Next to the Dock's glass, a dark band on the flat side would show as a line.
+    var restsOnDock = false
     var overhang = EdgeInsets()
 
     /// How far the glass may paint around the outline.
@@ -712,7 +715,7 @@ struct NotchGlassBackground: View {
         if (physicalNotchSize?.height ?? 0) > 0 {
             return 1
         }
-        if clearLiquidGlass {
+        if clearLiquidGlass || restsOnDock {
             return 0
         }
         return 1 - min(1, max(0, islandMorph))
