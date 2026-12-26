@@ -22,14 +22,14 @@ final class NotchDockLayer {
 
     /// - Parameter pill: the closed notch in display-local coordinates, or `nil` while the notch has to be above
     ///   the Dock: at the origin, open, or in Move mode.
-    func update(pill: CGRect?, area: NotchDisplayArea?, on screen: NSScreen?) {
+    func update(pill: CGRect?, area: NotchDisplayArea?, dockHides: Bool, on screen: NSScreen?) {
         self.screen = screen
         magnification = nil
         guard let pill, let area, let screen else { return settle(false) }
 
         let menuBarHeight = max(DisplayNotchSettings.menuBarHeight(for: screen), NSStatusBar.system.thickness)
         let dock = DockObserver.shared
-        if dock.hidesAutomatically {
+        if dockHides {
             settle(DockLayering.isBelowHidingDock(
                 pill: pill, displaySize: area.size, menuBarHeight: menuBarHeight, dockEdge: dock.preferredEdge
             ))

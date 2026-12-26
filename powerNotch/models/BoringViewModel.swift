@@ -83,6 +83,9 @@ class BoringViewModel: NSObject, ObservableObject {
     @Published private(set) var isBelowDock = false
     /// Set until the card has closed.
     private var closingTask: Task<Void, Never>?
+    /// Set until a moved pill has disappeared in full screen, or while it is about to come back.
+    private var hidingTask: Task<Void, Never>?
+    private var isDisappearing = false
 
     var isMoved: Bool { windowLayout != nil }
 
@@ -162,11 +165,7 @@ class BoringViewModel: NSObject, ObservableObject {
             }
             .removeDuplicates()
             .receive(on: RunLoop.main)
-            .sink { [weak self] shouldHide in
-                withAnimation(.smooth) {
-                    self?.hideOnClosed = shouldHide
-                }
-            }
+            .sink { [weak self] shouldHide in self?.setHidden(shouldHide) }
             .store(in: &cancellables)
 
         // Track native fullscreen Space status on this display regardless of hideNotchOption
@@ -177,11 +176,44 @@ class BoringViewModel: NSObject, ObservableObject {
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] isFullscreen in
+                guard let self, isFullscreen != self.isAnyFullscreen else { return }
                 withAnimation(.smooth) {
-                    self?.isAnyFullscreen = isFullscreen
+                    self.isAnyFullscreen = isFullscreen
                 }
+                self.displayAreaDidChange()
             }
             .store(in: &cancellables)
+    }
+
+    /// Hides the closed notch in full screen, or shows it again. A moved one changes its place only while
+    /// nobody can see it.
+    private func setHidden(_ isHidden: Bool) {
+        hidingTask?.cancel()
+        hidingTask = nil
+        isDisappearing = isHidden && isMoved && notchState == .closed
+        guard isMoved, notchState == .closed else {
+            withAnimation(.smooth) { hideOnClosed = isHidden }
+            return
+        }
+        if isHidden {
+            withAnimation(.smooth) { hideOnClosed = true }
+        } else {
+            // The subscription for this value has not run yet.
+            isAnyFullscreen = screenUUID.flatMap { detector.anyFullscreenStatus[$0] } ?? false
+            displayAreaDidChange()
+        }
+        hidingTask = Task { @MainActor [weak self] in
+            // Showing it in the same update as the new place would animate the way there.
+            try? await Task.sleep(for: isHidden ? .seconds(NotchLyricMotion.closeFlightDuration) : .milliseconds(20))
+            guard !Task.isCancelled, let self else { return }
+            self.hidingTask = nil
+            if isHidden {
+                self.isDisappearing = false
+                self.displayAreaDidChange()
+            } else {
+                withAnimation(.smooth) { self.hideOnClosed = false }
+            }
+        }
     }
 
     // Computed property for effective notch height
@@ -300,12 +332,16 @@ class BoringViewModel: NSObject, ObservableObject {
 
     /// Follows the Dock after it moved, changed its size or was hidden.
     func displayAreaDidChange() {
-        guard notchState == .closed else { return }
+        guard notchState == .closed, !isDisappearing else { return }
         updateDisplayArea()
         // What the Dock does with its icons may have changed without moving the notch.
         updateDockLayer()
         // A glide on its way looks up the place once more when it ends.
         guard glideTask == nil else { return }
+        if hideOnClosed, drag == nil {
+            apply(currentWindowLayout(), animated: false)
+            return
+        }
         guard drag == nil, !coordinator.isScreenLocked, windowLayout != nil,
               !isSamePlace(windowLayout?.closed.frame, currentWindowLayout()?.closed.frame)
         else {
@@ -315,11 +351,16 @@ class BoringViewModel: NSObject, ObservableObject {
         glideToStoredPlace()
     }
 
+    /// In full screen the Dock only comes out for the pointer, as if it hid by itself.
+    private var dockHides: Bool { isAnyFullscreen || DockObserver.shared.hidesAutomatically }
+
     /// An open card, and a pill that can be dragged, stay above the Dock.
     private func updateDockLayer() {
         let isRaised = notchState == .open || closingTask != nil || isInMoveMode
         let screen = isMoved ? NSScreen.screens.first { $0.displayUUID == screenUUID } : nil
-        dockLayer.update(pill: isRaised ? nil : windowLayout?.closed.frame, area: displayArea, on: screen)
+        dockLayer.update(
+            pill: isRaised ? nil : windowLayout?.closed.frame, area: displayArea, dockHides: dockHides, on: screen
+        )
     }
 
     private func updateDisplayArea() {
@@ -330,7 +371,7 @@ class BoringViewModel: NSObject, ObservableObject {
         }
         displayArea = NotchDisplayArea(
             size: screen.frame.size, visibleFrame: screen.localRect(fromGlobal: screen.visibleFrame),
-            dockHides: DockObserver.shared.hidesAutomatically
+            dockHides: dockHides
         )
     }
 

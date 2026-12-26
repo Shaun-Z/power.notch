@@ -55,6 +55,7 @@ final class FullscreenMediaDetector: ObservableObject {
             }
         }
         
+        // In this order: a pill that will hide has to know before its place at the Dock is taken away.
         self.fullscreenStatus = newStatus
         self.anyFullscreenStatus = newAnyStatus
     }

@@ -84,6 +84,39 @@ private func closed(
     }
 }
 
+/// Entering full screen and leaving it again: the Dock hides, and the system may still keep its space free.
+@Test(arguments: dockEdges) func aPillReturnsToTheDockAfterFullScreen(edge: NotchEdge) throws {
+    for position in [length(edge) / 2, length(edge) * 0.3] {
+        let before = try closed(position, on: edge, area(edge, 78))
+        for remaining in [CGFloat(78), 0] {
+            let during = try closed(position, on: edge, area(edge, remaining, dockHides: true))
+            #expect(during.silhouette == .notch(edge) && !during.isOnDock)
+            #expect(measure(during.frame, on: edge).gap == 0)
+        }
+        #expect(before.isOnDock && measure(before.frame, on: edge).gap == 75)
+        #expect(try closed(position, on: edge, area(edge, 78)) == before)
+    }
+}
+
+@Test func aPillDraggedToTheEdgeInFullScreenRestsOnTheDockAfterwards() throws {
+    let during = area(.bottom, 78, dockHides: true)
+    let origin = NotchClosedPlacement(
+        frame: Geometry.originFrame(displaySize: display, surfaceSize: pill.notchSize), silhouette: .notch(.top)
+    )
+    let update = Geometry.dragUpdate(
+        center: CGPoint(x: 700, y: display.height), previous: .free, mode: .auto, metrics: pill, area: during, origin: origin
+    )
+    #expect(update.placement.frame.maxY == display.height)
+    let record = try #require(Geometry.releaseRecord(
+        update, mode: .auto, metrics: pill, area: during, physicalNotch: nil
+    ))
+    let after = try #require(Geometry.closedPlacement(
+        record: record, mode: .auto, metrics: pill, area: area(.bottom, 78), physicalNotch: nil
+    ))
+    #expect(after.isOnDock && after.frame.maxY == display.height - 75)
+    #expect(abs(after.frame.midX - 700) < 0.01)
+}
+
 @Test(arguments: dockEdges) func aDockThatTakesHalfTheDisplayIsNotBelieved(edge: NotchEdge) {
     let half = (edge.isVertical ? display.width : display.height) / 2
     #expect(area(edge, half).dockEdge == nil)
