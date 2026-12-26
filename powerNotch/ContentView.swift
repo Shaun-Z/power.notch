@@ -541,7 +541,8 @@ struct ContentView: View {
               )
         else { return nil }
         return DockGlow(
-            fusion: fusion, ear: topCornerRadius, bottomCornerRadius: bottomCornerRadius, color: resolvedFluidMusicRimColor
+            fusion: fusion, ear: topCornerRadius, bottomCornerRadius: bottomCornerRadius,
+            liquidCurve: liquidGlassNotch, color: resolvedFluidMusicRimColor
         )
     }
 
@@ -1041,7 +1042,7 @@ struct ContentView: View {
         .onChange(of: placementMetrics, initial: true) { updatePlacementMetrics() }
         .onAppear { outlineEdge = targetSilhouette.edge ?? outlineEdge }
         .onChange(of: dockGlow, initial: true) { _, glow in
-            DockGlowController.shared.update(glow, on: vm.screenUUID, animated: !vm.isDragging)
+            DockGlowController.shared.update(glow, on: vm.screenUUID, followsPointer: vm.isDragging)
         }
         .onChange(of: targetSilhouette.edge) { _, edge in turnOutline(to: edge) }
         .onChange(of: coordinator.currentView) { _, newView in

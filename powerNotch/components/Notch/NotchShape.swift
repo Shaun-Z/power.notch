@@ -726,7 +726,7 @@ struct NotchGlassBackground: View {
     /// The Dock's glass follows the system, but the notch's window is always dark. Glass that the user
     /// made light or dark against the system stays that way.
     private var matchesLightDock: Bool {
-        // On macOS 26 the light Dock is much darker than this glass would be.
+        // The light Dock measured darker on macOS 26 than on 27, and this glass was not compared with it there.
         guard #available(macOS 27.0, *) else { return false }
         return dockFade > 0 && isSystemLight && (clearLiquidGlass || glassAppearanceMode == .custom)
     }

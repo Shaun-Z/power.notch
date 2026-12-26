@@ -8,6 +8,8 @@ struct DockGlow: Equatable {
     var fusion: DockFusion
     var ear: CGFloat
     var bottomCornerRadius: CGFloat
+    /// As in `NotchShape`.
+    var liquidCurve: Bool
     var color: NSColor
 }
 
@@ -38,8 +40,9 @@ final class DockGlowController {
 
     private init() {}
 
-    /// - Parameter animated: false while the notch follows the pointer.
-    func update(_ glow: DockGlow?, on uuid: String?, animated: Bool) {
+    /// Shows the light, or lets it fade out for `nil`.
+    /// - Parameter followsPointer: the notch is being dragged, and the light must not lag behind it.
+    func update(_ glow: DockGlow?, on uuid: String?, followsPointer: Bool) {
         guard let uuid else { return }
         guard let glow, let screen = NSScreen.screen(withUUID: uuid) else {
             // The Dock is on one display at a time. Others have nothing to hide.
@@ -57,7 +60,7 @@ final class DockGlowController {
         if window.frame != frame { window.setFrame(frame, display: false) }
         if model.windowRect != rect { model.windowRect = rect }
 
-        let isMoving = animated && model.isVisible && model.glow?.fusion.dock.edge == glow.fusion.dock.edge
+        let isMoving = !followsPointer && model.isVisible && model.glow?.fusion.dock.edge == glow.fusion.dock.edge
         withAnimation(isMoving ? Self.followAnimation : nil) { model.glow = glow }
         if !model.isVisible {
             window.orderFrontRegardless()
@@ -75,9 +78,10 @@ final class DockGlowController {
         }
     }
 
-    /// Takes the light away at once, together with the notch's window: the display may be gone.
-    func remove(on uuid: String) {
-        guard uuid == displayUUID else { return }
+    /// Takes the light away at once, for example together with the notch's window: the display may be gone.
+    /// - Parameter uuid: the display, or `nil` for all of them.
+    func remove(on uuid: String? = nil) {
+        guard uuid == nil || uuid == displayUUID else { return }
         hideTask?.cancel()
         clear()
     }
@@ -132,8 +136,8 @@ private struct DockGlowRoot: View {
             if let glow = model.glow {
                 DockGlowView(
                     notch: glow.fusion.notch, dockFrame: glow.fusion.dock.frame, dock: glow.fusion.dock,
-                    ear: glow.ear, bottomCornerRadius: glow.bottomCornerRadius, color: glow.color,
-                    windowRect: model.windowRect
+                    ear: glow.ear, bottomCornerRadius: glow.bottomCornerRadius, liquidCurve: glow.liquidCurve,
+                    color: glow.color, windowRect: model.windowRect
                 )
             }
         }
@@ -150,6 +154,7 @@ private struct DockGlowView: View, Animatable {
     let dock: DockPanel
     let ear: CGFloat
     let bottomCornerRadius: CGFloat
+    let liquidCurve: Bool
     let color: NSColor
     let windowRect: CGRect
 
@@ -171,7 +176,7 @@ private struct DockGlowView: View, Animatable {
         let fusion = fusion
         let outline = fusion.outline(
             notchOutline: NotchShape(
-                topCornerRadius: ear, bottomCornerRadius: bottomCornerRadius, liquidCurve: true, edge: dock.edge
+                topCornerRadius: ear, bottomCornerRadius: bottomCornerRadius, liquidCurve: liquidCurve, edge: dock.edge
             ).path(in: notch)
         ).offsetBy(dx: -windowRect.minX, dy: -windowRect.minY)
         // The light takes its colors from the notch's own, so that they match where the ears end.

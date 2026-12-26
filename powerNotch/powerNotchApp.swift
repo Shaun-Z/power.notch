@@ -110,6 +110,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.currentView = .home
         closeNotchTask?.cancel()
         NotchMoveController.shared.end(animated: false)
+        DockGlowController.shared.remove()
         viewModels.values.forEach {
             $0.close()
             $0.refreshPlacement()
