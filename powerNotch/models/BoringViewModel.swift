@@ -310,7 +310,8 @@ class BoringViewModel: NSObject, ObservableObject {
             return
         }
         displayArea = NotchDisplayArea(
-            size: screen.frame.size, visibleFrame: screen.localRect(fromGlobal: screen.visibleFrame)
+            size: screen.frame.size, visibleFrame: screen.localRect(fromGlobal: screen.visibleFrame),
+            dock: DockObserver.shared.state(on: screen)
         )
     }
 
@@ -470,7 +471,8 @@ class BoringViewModel: NSObject, ObservableObject {
     /// The closed notch where it is now, in display-local coordinates.
     var closedPillFrame: CGRect? { windowLayout?.closed.frame ?? originPlacement?.frame }
 
-    /// Moves the pill with the pointer. Returns true when it caught or left a magnetic place.
+    /// Moves the pill with the pointer. Returns true when it caught or left a magnetic place, or jumped on
+    /// or off the Dock.
     @discardableResult
     func dragPill(toCenter center: CGPoint) -> Bool {
         guard isInMoveMode,
@@ -483,7 +485,8 @@ class BoringViewModel: NSObject, ObservableObject {
         let area = currentDisplayArea(on: screen)
         let previous = drag?.update.anchor ?? startAnchor
         let update = NotchPlacementGeometry.dragUpdate(
-            center: center, previous: previous, mode: displayMode,
+            center: center, previous: previous,
+            previousDockRest: drag.map(\.update.dockRest) ?? windowLayout?.closed.dockRest, mode: displayMode,
             metrics: metrics.closed, area: area, origin: origin
         )
         drag = (center, update)
@@ -492,15 +495,16 @@ class BoringViewModel: NSObject, ObservableObject {
         let snapped = displayMode == .island
             ? (previous == .origin) != (update.anchor == .origin)
             : previous != update.anchor
+        let jumped = snapped || update.passedDockEnd
         // Following the pointer must not lag behind it; only the magnet animates.
         apply(
             update.anchor == .origin ? nil : NotchPlacementGeometry.dragLayout(
                 update.placement, closedMetrics: metrics.closed, cardMetrics: metrics.card,
                 area: area, physicalNotch: screen.localPhysicalNotchRect, windowSize: windowSize
             ),
-            animated: snapped
+            animated: jumped
         )
-        return snapped
+        return jumped
     }
 
     /// How much of a band around the dragged pill would show on the next display.

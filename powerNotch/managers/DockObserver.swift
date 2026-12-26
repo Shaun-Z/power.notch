@@ -27,6 +27,10 @@ final class DockObserver {
     private var report: (rect: CGRect, orientation: Int32)?
 
     private init() {
+        #if DEBUG
+        // For trying what the other macOS versions do: launch with `-ignoreDockQuery YES`.
+        if UserDefaults.standard.bool(forKey: "ignoreDockQuery") { return }
+        #endif
         let version = ProcessInfo.processInfo.operatingSystemVersion
         guard DockQuerySupport.isVerified(major: version.majorVersion, minor: version.minorVersion),
               let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight", RTLD_LAZY),

@@ -419,6 +419,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         previousScreens = NSScreen.screens
+        DockObserver.shared.onChange = { [weak self] in self?.dockDidChange() }
     }
 
     func playWelcomeSound() {
@@ -437,11 +438,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    private func dockDidChange() {
+        viewModels.values.forEach { $0.displayAreaDidChange() }
+    }
+
     private func frames(of screens: [NSScreen]) -> [String: CGRect] {
         Dictionary(screens.compactMap { screen in screen.displayUUID.map { ($0, screen.frame) } }) { first, _ in first }
     }
 
     @objc func screenConfigurationDidChange() {
+        DockObserver.shared.refresh()
         let currentScreens = NSScreen.screens
 
         let screensChanged =
@@ -454,7 +460,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         if !screensChanged {
             // The Dock changes the space it reserves with the same notification.
-            viewModels.values.forEach { $0.displayAreaDidChange() }
+            dockDidChange()
         } else {
             NotchMoveController.shared.end(animated: false)
             DispatchQueue.main.async { [weak self] in

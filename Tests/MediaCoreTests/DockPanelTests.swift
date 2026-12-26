@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import MediaCore
 
@@ -60,4 +61,269 @@ private func state(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFlo
     for (major, minor) in [(15, 0), (15, 7), (26, 0), (26, 3), (27, 0), (27, 2), (27, 4), (28, 0)] {
         #expect(!DockQuerySupport.isVerified(major: major, minor: minor))
     }
+}
+
+// MARK: - Resting on the Dock
+
+private typealias Geometry = NotchPlacementGeometry
+
+private let large = CGSize(width: 1920, height: 1080)
+private let thickness: CGFloat = 80
+private let dockEdges: [NotchEdge] = [.bottom, .left, .right]
+private let pill = NotchSurfaceMetrics(
+    islandSize: CGSize(width: 260, height: 30), notchSize: CGSize(width: 272, height: 30), sideEar: 6
+)
+private let card = NotchSurfaceMetrics(
+    islandSize: CGSize(width: 640, height: 226), notchSize: CGSize(width: 684, height: 226), sideEar: 22
+)
+
+private func axis(_ edge: NotchEdge) -> CGFloat { edge.isVertical ? large.height : large.width }
+
+/// A Dock whose visible part goes from `start` to `end` along its edge.
+private func area(_ edge: NotchEdge, from start: CGFloat, to end: CGFloat, isKnown: Bool = true) throws -> NotchDisplayArea {
+    let rect: CGRect, visible: CGRect, orientation: Int32
+    switch edge {
+    case .left:
+        rect = CGRect(x: 0, y: start - 1, width: thickness, height: end - start + 2)
+        visible = CGRect(x: thickness, y: 30, width: large.width - thickness, height: large.height - 30)
+        orientation = DockPanel.left
+    case .right:
+        rect = CGRect(x: large.width - thickness, y: start - 1, width: thickness, height: end - start + 2)
+        visible = CGRect(x: 0, y: 30, width: large.width - thickness, height: large.height - 30)
+        orientation = DockPanel.right
+    default:
+        rect = CGRect(x: start - 1, y: large.height - thickness, width: end - start + 2, height: thickness)
+        visible = CGRect(x: 0, y: 30, width: large.width, height: large.height - 30 - thickness)
+        orientation = DockPanel.bottom
+    }
+    let state = DockPanel.state(reported: rect, orientation: orientation, displaySize: large)
+    let area = NotchDisplayArea(size: large, visibleFrame: visible, dock: isKnown ? state : .unknown)
+    #expect(area.dockEdge == edge)
+    try #require((area.dock != nil) == isKnown)
+    return area
+}
+
+/// How far the outline is from the display's edge, and the part of the edge it covers.
+private func measure(_ frame: CGRect, on edge: NotchEdge) -> (gap: CGFloat, range: ClosedRange<CGFloat>) {
+    switch edge {
+    case .left: return (frame.minX, frame.minY...frame.maxY)
+    case .right: return (large.width - frame.maxX, frame.minY...frame.maxY)
+    default: return (large.height - frame.maxY, frame.minX...frame.maxX)
+    }
+}
+
+private func point(along position: CGFloat, on edge: NotchEdge, depth: CGFloat = 0) -> CGPoint {
+    switch edge {
+    case .left: return CGPoint(x: depth, y: position)
+    case .right: return CGPoint(x: large.width - depth, y: position)
+    default: return CGPoint(x: position, y: large.height - depth)
+    }
+}
+
+private func closed(
+    _ position: CGFloat, on edge: NotchEdge, _ area: NotchDisplayArea, mode: NotchDisplayMode = .auto, hint: Bool? = nil
+) throws -> NotchClosedPlacement {
+    let point = point(along: position, on: edge)
+    return try #require(Geometry.closedPlacement(
+        record: .init(x: point.x / large.width, y: point.y / large.height, attachedEdge: edge, restsOnDock: hint),
+        mode: mode, metrics: pill, area: area, physicalNotch: nil
+    ))
+}
+
+private func opened(_ closed: NotchClosedPlacement, _ area: NotchDisplayArea) -> NotchExpansion {
+    Geometry.expansion(from: closed, closedMetrics: pill, cardMetrics: card, area: area, physicalNotch: nil)
+}
+
+private let origin = NotchClosedPlacement(
+    frame: Geometry.originFrame(displaySize: large, surfaceSize: pill.notchSize), silhouette: .notch(.top)
+)
+
+@Test func theDockIsOnlyTrustedWhenBothSourcesAgree() {
+    let visible = CGRect(x: 0, y: 30, width: 1408, height: 970 - 30 - 78)
+    func dock(_ state: DockState) -> DockPanel? { NotchDisplayArea(size: display, visibleFrame: visible, dock: state).dock }
+    #expect(dock(state(41, 892, 1325, 78, 2)) != nil)
+    #expect(dock(state(41, 890, 1325, 80, 2)) != nil)
+    #expect(dock(state(41, 889, 1325, 81, 2)) == nil)
+    #expect(dock(state(0, 58, 78, 884, 3)) == nil)
+    #expect(dock(.absent) == nil)
+    #expect(dock(.unknown) == nil)
+    // A Dock that hides is gone as soon as the system gives its space back.
+    let hidden = NotchDisplayArea(
+        size: display, visibleFrame: CGRect(x: 0, y: 30, width: 1408, height: 940), dock: state(41, 892, 1325, 78, 2)
+    )
+    #expect(hidden.dock == nil)
+    #expect(hidden.dockEdge == nil)
+}
+
+@Test(arguments: dockEdges) func aPillOnTheDockStaysOnItsStraightPart(edge: NotchEdge) throws {
+    let area = try area(edge, from: 300, to: axis(edge) - 300)
+    let straight = try #require(area.dock).straightRange
+    for position in [axis(edge) / 2, 301, axis(edge) - 301] {
+        let placed = try closed(position, on: edge, area)
+        let (gap, range) = measure(placed.frame, on: edge)
+        #expect(placed.silhouette == .notch(edge))
+        #expect(placed.dockRest == .dock)
+        #expect(gap == thickness - NotchDisplayArea.dockOverlap)
+        #expect(range.lowerBound >= straight.lowerBound && range.upperBound <= straight.upperBound)
+    }
+}
+
+@Test(arguments: dockEdges) func aPillNextToTheDockUsesTheDisplaysEdge(edge: NotchEdge) throws {
+    let length = edge.isVertical ? pill.islandSize.height + 2 * pill.sideEar : pill.notchSize.width
+    // Exactly enough room, with the gap, and one point less.
+    let enough = try area(edge, from: length + 8, to: axis(edge) - 100)
+    let placed = try closed(length / 2, on: edge, enough)
+    #expect(placed.dockRest == .beside)
+    #expect(measure(placed.frame, on: edge).gap == 0)
+    #expect(measure(placed.frame, on: edge).range == 0...length)
+
+    let tight = try area(edge, from: length + 7, to: axis(edge) - 100)
+    let pushed = try closed(length / 2, on: edge, tight)
+    #expect(pushed.dockRest == .dock)
+    #expect(measure(pushed.frame, on: edge).gap == thickness - NotchDisplayArea.dockOverlap)
+    #expect(measure(pushed.frame, on: edge).range.lowerBound == tight.dock?.straightRange.lowerBound)
+}
+
+@Test(arguments: dockEdges) func aPillLongerThanTheDockFloatsAboveIt(edge: NotchEdge) throws {
+    // Long enough to be a Dock, but its straight part is shorter than the pill.
+    let middle = axis(edge) / 2, half: CGFloat = edge.isVertical ? 40 : 100
+    let area = try area(edge, from: middle - half, to: middle + half)
+    var vertical = pill
+    if edge.isVertical { vertical.islandSize.height = 60 }
+    let point = point(along: middle + 10, on: edge)
+    func place(_ mode: NotchDisplayMode) throws -> NotchClosedPlacement {
+        try #require(Geometry.closedPlacement(
+            record: .init(x: point.x / large.width, y: point.y / large.height, attachedEdge: edge), mode: mode,
+            metrics: vertical, area: area, physicalNotch: nil
+        ))
+    }
+    for mode in [NotchDisplayMode.auto, .notch] {
+        let placed = try place(mode)
+        let (gap, range) = measure(placed.frame, on: edge)
+        #expect(placed.silhouette == .island)
+        #expect(placed.dockRest == .above)
+        #expect(gap == thickness + 6)
+        #expect(abs((range.lowerBound + range.upperBound) / 2 - middle) < 0.01)
+        let card = opened(placed, area)
+        #expect(card.silhouette == .island)
+        #expect(measure(card.cardFrame, on: edge).gap == thickness + 6)
+    }
+    // An island keeps its outline anyway, so it may touch the Dock.
+    let island = try place(.island)
+    #expect(island.dockRest == .dock)
+    #expect(measure(island.frame, on: edge).gap == thickness)
+}
+
+@Test(arguments: dockEdges) func thePillChangesSidesOnlyWellPastTheDocksEnd(edge: NotchEdge) throws {
+    let area = try area(edge, from: 400, to: axis(edge) - 100)
+    func rest(_ position: CGFloat, _ previous: NotchDockRest?) -> NotchDragUpdate {
+        Geometry.dragUpdate(
+            center: point(along: position, on: edge, depth: 10), previous: .edge(edge), previousDockRest: previous,
+            mode: .auto, metrics: pill, area: area, origin: origin
+        )
+    }
+    #expect(rest(399, nil).dockRest == .beside)
+    #expect(rest(401, nil).dockRest == .dock)
+    #expect(rest(389, .dock).dockRest == .dock)
+    #expect(rest(387, .dock).dockRest == .beside)
+    #expect(rest(411, .beside).dockRest == .beside)
+    #expect(rest(413, .beside).dockRest == .dock)
+    // Only the change itself is a jump.
+    #expect(rest(387, .dock).passedDockEnd)
+    #expect(!rest(387, .beside).passedDockEnd)
+    // Until then the pill stays clear of the Dock.
+    let (gap, range) = measure(rest(411, .beside).placement.frame, on: edge)
+    #expect(gap == 0)
+    #expect(range.upperBound <= 400 - 8)
+}
+
+@Test func anIslandNextToTheDockCannotSlideOverIt() throws {
+    let area = try area(.bottom, from: 400, to: 1500)
+    for y in stride(from: CGFloat(900), through: 1080, by: 5) {
+        for x in stride(from: CGFloat(0), through: 1920, by: 20) {
+            let update = Geometry.dragUpdate(
+                center: CGPoint(x: x, y: y), previous: .free, mode: .island, metrics: pill, area: area, origin: origin
+            )
+            #expect(!Geometry.overlaps(update.placement.frame, CGRect(x: 400, y: 1000, width: 1100, height: 80)), "\(x) \(y)")
+        }
+    }
+}
+
+@Test(arguments: dockEdges) func theCardTouchesTheDockOnlyWhereItFits(edge: NotchEdge) throws {
+    let long = try area(edge, from: 20, to: axis(edge) - 20)
+    let onDock = opened(try closed(axis(edge) / 2, on: edge, long), long)
+    #expect(onDock.silhouette == .notch(edge))
+    #expect(measure(onDock.cardFrame, on: edge).gap == thickness - NotchDisplayArea.dockOverlap)
+
+    // The pill fits on this Dock, the card does not.
+    let half: CGFloat = edge.isVertical ? 110 : 250, middle = axis(edge) / 2
+    let short = try area(edge, from: middle - half, to: middle + half)
+    let small = try closed(middle, on: edge, short)
+    #expect(small.silhouette == .notch(edge))
+    let card = opened(small, short)
+    #expect(card.silhouette == .island)
+    #expect(measure(card.cardFrame, on: edge).gap == thickness + 6)
+}
+
+@Test func theCardOfAPillNextToTheDockLeavesTheDockAlone() throws {
+    let narrow = try area(.bottom, from: 400, to: 1500)
+    let small = opened(try closed(100, on: .bottom, narrow), narrow)
+    #expect(small.silhouette == .island)
+    #expect(small.cardFrame.maxY == 1080 - thickness - 6)
+    #expect(small.cardFrame.minX >= 0)
+
+    let wide = try area(.bottom, from: 800, to: 1500)
+    let large = opened(try closed(200, on: .bottom, wide), wide)
+    #expect(large.silhouette == .notch(.bottom))
+    #expect(large.cardFrame.maxY == 1080)
+    #expect(large.cardFrame.maxX <= 800 - 8)
+}
+
+@Test(arguments: dockEdges) func losingTheDocksEndsDoesNotMoveThePill(edge: NotchEdge) throws {
+    let known = try area(edge, from: 400, to: axis(edge) - 100)
+    let unknown = try area(edge, from: 400, to: axis(edge) - 100, isKnown: false)
+    for (position, rest) in [(CGFloat(150), NotchDockRest.beside), (axis(edge) / 2, .dock)] {
+        let update = Geometry.dragUpdate(
+            center: point(along: position, on: edge, depth: 5), previous: .free, mode: .auto, metrics: pill,
+            area: known, origin: origin
+        )
+        #expect(update.placement.dockRest == rest)
+        let record = try #require(Geometry.releaseRecord(
+            update, mode: .auto, metrics: pill, area: known, physicalNotch: nil
+        ))
+        #expect(record.restsOnDock == (rest == .dock))
+        let frames = [known, unknown].map {
+            Geometry.closedPlacement(record: record, mode: .auto, metrics: pill, area: $0, physicalNotch: nil)
+        }
+        #expect(frames[0] == frames[1])
+        #expect(frames[0]?.frame == update.placement.frame)
+    }
+}
+
+@Test func theHintIsOnlyStoredWhenTheDocksEndsAreKnown() throws {
+    func hint(_ area: NotchDisplayArea, _ center: CGPoint) throws -> Bool? {
+        let update = Geometry.dragUpdate(
+            center: center, previous: .free, mode: .auto, metrics: pill, area: area, origin: origin
+        )
+        return try #require(Geometry.releaseRecord(
+            update, mode: .auto, metrics: pill, area: area, physicalNotch: nil
+        )).restsOnDock
+    }
+    let low = CGPoint(x: 150, y: 1075)
+    #expect(try hint(area(.bottom, from: 400, to: 1500), low) == false)
+    // The ends are unknown, the Dock is hidden, or it is on another edge.
+    #expect(try hint(area(.bottom, from: 400, to: 1500, isKnown: false), low) == nil)
+    #expect(try hint(NotchDisplayArea(size: large), low) == nil)
+    #expect(try hint(area(.left, from: 400, to: 900), CGPoint(x: 1000, y: 1075)) == nil)
+    #expect(try hint(area(.bottom, from: 400, to: 1500), CGPoint(x: 900, y: 500)) == nil)
+
+    // Without a hint a pill rests on the Dock, so that a Dock that comes back does not cover it.
+    let unknown = try area(.bottom, from: 400, to: 1500, isKnown: false)
+    #expect(try closed(150, on: .bottom, unknown).frame.maxY == 1080 - thickness + 3)
+    #expect(try closed(150, on: .bottom, unknown, hint: false).frame.maxY == 1080)
+}
+
+@Test func recordsFromBeforeTheHintStillLoad() throws {
+    let old = Data(#"{"x":0.25,"y":1,"attachedEdge":"bottom"}"#.utf8)
+    #expect(try JSONDecoder().decode(NotchPlacementRecord.self, from: old) == .init(x: 0.25, y: 1, attachedEdge: .bottom))
 }

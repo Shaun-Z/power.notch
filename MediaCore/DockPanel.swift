@@ -28,9 +28,16 @@ struct DockPanel: Equatable, Sendable {
     var frame: CGRect
     var cornerRadius: CGFloat
 
+    /// Both ends along x, or along y for a Dock at a side.
+    var ends: (start: CGFloat, end: CGFloat) {
+        edge.isVertical ? (frame.minY, frame.maxY) : (frame.minX, frame.maxX)
+    }
+
+    var straightLength: CGFloat { straightRange.upperBound - straightRange.lowerBound }
+
     /// The part of the inner edge between the rounded corners, along x, or along y for a Dock at a side.
     var straightRange: ClosedRange<CGFloat> {
-        let (start, end) = edge.isVertical ? (frame.minY, frame.maxY) : (frame.minX, frame.maxX)
+        let (start, end) = ends
         let middle = (start + end) / 2
         return min(middle, start + cornerRadius)...max(middle, end - cornerRadius)
     }
