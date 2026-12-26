@@ -337,6 +337,50 @@ private let origin = NotchClosedPlacement(
     #expect(range.upperBound <= 400 - 8)
 }
 
+@Test(arguments: dockEdges) func aPillPulledPastTheDocksEndComesOffOnceAndStaysAtThePointer(edge: NotchEdge) throws {
+    let area = try area(edge, from: 400, to: axis(edge) - 100)
+    // The pill's body rests on the Dock's line; the pointer stays at that height.
+    let half = (edge.isVertical ? pill.islandSize.width : pill.islandSize.height) / 2
+    var anchor = NotchDragAnchor.edge(edge), rest: NotchDockRest? = .dock, changes: [CGFloat] = []
+    func drag(to position: CGFloat, depth: CGFloat) -> NotchDragUpdate {
+        let update = Geometry.dragUpdate(
+            center: point(along: position, on: edge, depth: depth), previous: anchor, previousDockRest: rest,
+            mode: .auto, metrics: pill, area: area, origin: origin
+        )
+        if update.anchor != anchor || update.passedDockEnd { changes.append(position) }
+        (anchor, rest) = (update.anchor, update.dockRest)
+        return update
+    }
+    let height = thickness + half
+    for position in stride(from: CGFloat(500), through: 200, by: -1) {
+        let update = drag(to: position, depth: height)
+        if position >= 388 {
+            #expect(update.placement.silhouette == .notch(edge) && anchor == .edge(edge))
+        } else {
+            #expect(update.placement.silhouette == .island && anchor == .free)
+            #expect(measure(update.placement.frame, on: edge).gap == height - half)
+        }
+    }
+    #expect(changes == [387])
+
+    // Released here, it stays here.
+    let released = drag(to: 200, depth: height)
+    let record = try #require(Geometry.releaseRecord(released, mode: .auto, metrics: pill, area: area, physicalNotch: nil))
+    #expect(record.attachedEdge == nil && record.restsOnDock == nil)
+    let shown = Geometry.closedPlacement(record: record, mode: .auto, metrics: pill, area: area, physicalNotch: nil)
+    let place = try #require(shown).frame
+    #expect(abs(place.midX - released.placement.frame.midX) < 0.01 && abs(place.midY - released.placement.frame.midY) < 0.01)
+
+    // Down to the display's edge it holds on again, and back over the Dock as well.
+    #expect(drag(to: 200, depth: half + 13).anchor == .free)
+    let beside = drag(to: 200, depth: half + 12)
+    #expect(beside.anchor == .edge(edge) && measure(beside.placement.frame, on: edge).gap == 0)
+    _ = drag(to: 200, depth: height)
+    changes = []
+    for position in stride(from: CGFloat(200), through: 700, by: 1) { _ = drag(to: position, depth: height) }
+    #expect(changes.count == 1 && anchor == .edge(edge) && rest == .dock)
+}
+
 @Test func anIslandNextToTheDockCannotSlideOverIt() throws {
     let area = try area(.bottom, from: 400, to: 1500)
     for y in stride(from: CGFloat(900), through: 1080, by: 5) {
