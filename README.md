@@ -94,7 +94,7 @@ Say hello to **powerNotch** — it turns your Mac's notch, or a Dynamic Island o
 - **System HUD Replacements** — Sleek inline notch HUDs for volume, display brightness, and keyboard backlight.
 - **Battery & Charging Indicator** — Live charging status and percentage indicator.
 - **Mirror (Webcam)** — Quick camera preview directly from the notch.
-- **Gestures** — With hover-to-open turned off, swipe down on the notch with two fingers to open it and up to close it, at an adjustable sensitivity (beta).
+- **Gestures** — Swipe down on the notch with two fingers to open it and up to close it, at an adjustable sensitivity (beta).
 - **Liquid Glass & Dynamic Island** — Per-display Notch/Dynamic Island modes, Follow system/Light/Dark/Custom glass colors, and an app-specific opacity control. Native Liquid Glass requires macOS 26 or later; earlier versions use a blur material fallback.
 - **Physical Notch Blending** — A black collapsed surface and soft shading blend the expanded glass card into your Mac's physical notch.
 - **AI Usage & Desktop Widgets** — Limits, balances and usage trends for OpenAI Codex, Claude Code, Antigravity, GitHub Copilot, Cursor, OpenCode, Xiaomi MiMo, OpenRouter, DeepSeek, z.ai/GLM, and Kimi/Moonshot, in the notch and in desktop widgets, including trends pulled from your other machines over SSH. Optional and off in the notch by default; see [AI Usage](#ai-usage).
@@ -131,7 +131,7 @@ Download the latest `.dmg` from the [Releases](https://github.com/Shaun-Z/power.
 ## Usage
 
 - Launch **powerNotch** to activate the notch experience.
-- Hover over or click the notch to expand controls, calendar, and shelf.
+- Click the notch to expand controls, calendar, and shelf.
 - Use the menu bar icon to open Settings and customize appearance, media controllers, lyrics, HUDs, and gestures.
 
 ### AI Usage

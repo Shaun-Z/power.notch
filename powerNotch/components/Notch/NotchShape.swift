@@ -454,6 +454,11 @@ struct NotchCardSurface: AnimatableModifier {
             }
             .clipShape(contour)
             .background {
+                if useLiquidGlass && isVisible {
+                    // The window server only routes clicks to painted pixels, and the glass does not
+                    // count: without this fill, clicks between the content land in the app below.
+                    contour.fill(.black.opacity(0.01))
+                }
                 NotchGlassBackground(
                     isOpen: isOpen,
                     useLiquidGlass: useLiquidGlass,

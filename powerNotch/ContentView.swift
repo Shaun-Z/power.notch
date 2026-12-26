@@ -1326,23 +1326,6 @@ struct ContentView: View {
             if vm.notchState == .closed {
                 HapticFeedbackLevel.performConfigured()
             }
-            
-            guard vm.notchState == .closed,
-                  !coordinator.sneakPeek.show,
-                  Defaults[.openNotchOnHover] else { return }
-            
-            hoverTask = Task {
-                try? await Task.sleep(for: .seconds(Defaults[.minimumHoverDuration]))
-                guard !Task.isCancelled else { return }
-                
-                await MainActor.run {
-                    guard self.vm.notchState == .closed,
-                          self.isHovering,
-                          !self.coordinator.sneakPeek.show else { return }
-                    
-                    self.doOpen()
-                }
-            }
         } else {
             // AppKit synthesizes a spurious mouseExited (onHover(false)) whenever SkyLight
             // hides the hardware cursor inside the open notch's dark transition zone.

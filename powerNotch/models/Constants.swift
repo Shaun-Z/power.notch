@@ -344,13 +344,11 @@ extension Defaults.Keys {
     static let releaseName = Key<String>("releaseName", default: "Thunder⚡️")
     
     // MARK: Behavior
-    static let minimumHoverDuration = Key<TimeInterval>("minimumHoverDuration", default: 0.3)
     static let enableHaptics = Key<Bool>("enableHaptics", default: true)
     static let hapticFeedbackLevel = Key<HapticFeedbackLevel>(
         "hapticFeedbackLevel",
         default: (UserDefaults.standard.object(forKey: "enableHaptics") as? Bool) == false ? .off : .medium
     )
-    static let openNotchOnHover = Key<Bool>("openNotchOnHover", default: true)
     static let extendHoverArea = Key<Bool>("extendHoverArea", default: false)
     //static let openLastTabByDefault = Key<Bool>("openLastTabByDefault", default: false)
     static let showOnLockScreen = Key<Bool>("showOnLockScreen", default: false)

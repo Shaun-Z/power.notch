@@ -180,9 +180,7 @@ struct GeneralSettings: View {
     @Default(.mirrorShape) var mirrorShape
     @Default(.showEmojis) var showEmojis
     @Default(.gestureSensitivity) var gestureSensitivity
-    @Default(.minimumHoverDuration) var minimumHoverDuration
     @Default(.enableGestures) var enableGestures
-    @Default(.openNotchOnHover) var openNotchOnHover
     @Default(.hapticFeedbackLevel) var hapticFeedbackLevel
     
 
@@ -227,11 +225,6 @@ struct GeneralSettings: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             displays = ConnectedDisplayInfo.currentDisplays()
         }
-        .onChange(of: openNotchOnHover) {
-            if !openNotchOnHover {
-                enableGestures = true
-            }
-        }
     }
 
     @ViewBuilder
@@ -240,7 +233,6 @@ struct GeneralSettings: View {
             Defaults.Toggle(key: .enableGestures) {
                 Text("Enable gestures")
             }
-                .disabled(!openNotchOnHover)
             if enableGestures {
                 Toggle("Change media with horizontal gestures", isOn: .constant(false))
                     .disabled(true)
@@ -266,7 +258,7 @@ struct GeneralSettings: View {
             }
         } footer: {
             Text(
-                "Two-finger swipe up on notch to close, two-finger swipe down on notch to open when **Open notch on hover** option is disabled"
+                "Swipe down on the notch with two fingers to open it, and swipe up to close it."
             )
             .multilineTextAlignment(.trailing)
             .foregroundStyle(.secondary)
@@ -277,9 +269,6 @@ struct GeneralSettings: View {
     @ViewBuilder
     func NotchBehaviour() -> some View {
         Section {
-            Defaults.Toggle(key: .openNotchOnHover) {
-                Text("Open notch on hover")
-            }
             Slider(
                 value: Binding(
                     get: { Double(hapticFeedbackLevel.rawValue) },
@@ -303,16 +292,6 @@ struct GeneralSettings: View {
                 }
             }
             Toggle("Remember last tab", isOn: $coordinator.openLastTabByDefault)
-            if openNotchOnHover {
-                Slider(value: $minimumHoverDuration, in: 0...1, step: 0.1) {
-                    HStack {
-                        Text("Hover delay")
-                        Spacer()
-                        Text("\(minimumHoverDuration, specifier: "%.1f")s")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
         } header: {
             Text("Notch behavior")
         }
