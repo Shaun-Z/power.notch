@@ -488,6 +488,10 @@ struct NotchCardSurface: AnimatableModifier {
     var edge: NotchEdge = .top
     /// How far the flat side covers the Dock, which keeps the clicks there.
     var dockOverlap: CGFloat = 0
+    /// 1 on the Dock, where the glass gives up its own color towards the Dock's glass.
+    var dockFade: CGFloat = 0
+    /// Where that begins, measured from the flat side.
+    var dockFadeStart: CGFloat = 0
     /// How much of the band the glass may paint around the outline has to be left out.
     var glassOverhang = EdgeInsets()
 
@@ -496,12 +500,18 @@ struct NotchCardSurface: AnimatableModifier {
 
     var animatableData: AnimatablePair<
         AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>,
-        AnimatablePair<AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>, EdgeInsets.AnimatableData>
+        AnimatablePair<
+            AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>,
+            AnimatablePair<CGFloat, EdgeInsets.AnimatableData>
+        >
     > {
         get {
             .init(
                 .init(openProgress, .init(closedWidth, openWidth)),
-                .init(.init(topCornerRadius, .init(bottomCornerRadius, islandMorph)), glassOverhang.animatableData)
+                .init(
+                    .init(topCornerRadius, .init(bottomCornerRadius, islandMorph)),
+                    .init(dockFade, glassOverhang.animatableData)
+                )
             )
         }
         set {
@@ -511,7 +521,8 @@ struct NotchCardSurface: AnimatableModifier {
             topCornerRadius = max(0, newValue.second.first.first)
             bottomCornerRadius = max(0, newValue.second.first.second.first)
             islandMorph = min(1, max(0, newValue.second.first.second.second))
-            glassOverhang.animatableData = newValue.second.second
+            dockFade = min(1, max(0, newValue.second.second.first))
+            glassOverhang.animatableData = newValue.second.second.second
         }
     }
 
@@ -561,7 +572,8 @@ struct NotchCardSurface: AnimatableModifier {
                     isVisible: isVisible,
                     showRim: false,
                     edge: edge,
-                    restsOnDock: dockOverlap > 0,
+                    dockFade: dockFade,
+                    dockFadeStart: dockFadeStart,
                     overhang: glassOverhang
                 )
             }
@@ -701,12 +713,21 @@ struct NotchGlassBackground: View {
     var themeColor: NSColor = .white
     var showRim: Bool = true
     var edge: NotchEdge = .top
-    /// Next to the Dock's glass, a dark band on the flat side would show as a line.
-    var restsOnDock = false
+    /// As in `NotchCardSurface`.
+    var dockFade: CGFloat = 0
+    var dockFadeStart: CGFloat = 0
     var overhang = EdgeInsets()
 
     /// How far the glass may paint around the outline.
     static let bleed: CGFloat = 16
+
+    @State private var isSystemLight = LiquidGlassAppearance.isSystemLightMode
+
+    /// The Dock's glass follows the system, but the notch's window is always dark. Glass that the user
+    /// made light or dark against the system stays that way.
+    private var matchesLightDock: Bool {
+        dockFade > 0 && isSystemLight && (clearLiquidGlass || glassAppearanceMode == .custom)
+    }
 
     /// Continuous suppression factor (`0` = full 360° Dynamic Island glass edge, `1` = top bezel
     /// specular line suppressed against screen top edge / physical hardware notch).
@@ -714,10 +735,11 @@ struct NotchGlassBackground: View {
         if (physicalNotchSize?.height ?? 0) > 0 {
             return 1
         }
-        if clearLiquidGlass || restsOnDock {
+        if clearLiquidGlass {
             return 0
         }
-        return 1 - min(1, max(0, islandMorph))
+        // Next to the Dock's glass, a dark band on the flat side would show as a line.
+        return (1 - min(1, max(0, islandMorph))) * (1 - dockFade)
     }
 
     private var activeNotchShape: NotchShape {
@@ -823,19 +845,37 @@ struct NotchGlassBackground: View {
         }
     }
 
+    /// The glass color, gone where the Dock begins. What covers the Dock has to stay unpainted, because the
+    /// window server would send the clicks there to the notch.
+    private var fadingTint: some View {
+        GeometryReader { geometry in
+            LinearGradient(
+                stops: DockSeam.stops(
+                    depth: edge.depth(of: geometry.size), line: NotchDisplayArea.dockOverlap,
+                    start: dockFadeStart, amount: dockFade
+                ).map { .init(color: glassTint.opacity($0.remaining), location: $0.location) },
+                startPoint: edge.flatSide, endPoint: edge.freeSide
+            )
+        }
+    }
+
     @ViewBuilder
     private var nativeGlassBackdrop: some View {
         if #available(macOS 26.0, *) {
             // Always drive macOS 26 Liquid Glass directly from `activeNotchShape` so the glass
             // body, content clip, and specular rim stay locked as one unified surface across
             // open/close and Hanging Notch <-> Dynamic Island morphing on all displays.
+            let hasTint = glassAppearanceMode == .custom || !clearLiquidGlass
             Color.clear
-                .glassEffect(
-                    glassAppearanceMode != .custom && clearLiquidGlass
-                        ? .clear
-                        : .clear.tint(glassTint),
-                    in: activeNotchShape
-                )
+                .glassEffect(hasTint && dockFade == 0 ? .clear.tint(glassTint) : .clear, in: activeNotchShape)
+                .transformEnvironment(\.colorScheme) { if matchesLightDock { $0 = .light } }
+                .overlay {
+                    // The glass can only be tinted evenly.
+                    if hasTint && dockFade > 0 { fadingTint.clipShape(activeNotchShape) }
+                }
+                .onReceive(NSApplication.shared.publisher(for: \.effectiveAppearance)) { _ in
+                    isSystemLight = LiquidGlassAppearance.isSystemLightMode
+                }
                 .opacity(isVisible ? 1 : 0)
                 .allowsHitTesting(false)
         } else {

@@ -328,7 +328,7 @@ private let origin = NotchClosedPlacement(
     #expect(try JSONDecoder().decode(NotchPlacementRecord.self, from: old) == .init(x: 0.25, y: 1, attachedEdge: .bottom))
 }
 
-// MARK: - Ears on the Dock
+// MARK: - Ears and seam on the Dock
 
 @Test(arguments: dockEdges) func theDocksLongerEarsLeaveTheBodyInPlace(edge: NotchEdge) throws {
     let middle = axis(edge) / 2
@@ -364,4 +364,30 @@ private let origin = NotchClosedPlacement(
     #expect(NotchSurfaceMetrics.dockEar(height: 226) == 12)
     #expect(NotchSurfaceMetrics.dockEar(height: 18) == 9)
     #expect(NotchSurfaceMetrics.dockEar(height: 0) == 0)
+}
+
+@Test func theGlassColorIsGoneWhereTheDockBegins() {
+    let stops = DockSeam.stops(depth: 30, line: 3, start: 15, amount: 1)
+    #expect(stops.first == .init(location: 0, remaining: 0))
+    #expect(stops.last == .init(location: 1, remaining: 1))
+    for (previous, next) in zip(stops, stops.dropFirst()) {
+        #expect(previous.location <= next.location && previous.remaining <= next.remaining)
+    }
+    for stop in stops where stop.location * 30 <= 3.0001 { #expect(stop.remaining < 0.0001) }
+    for stop in stops where stop.location * 30 >= 14.9999 { #expect(stop.remaining == 1) }
+    // Halfway, two thirds are left, not half.
+    let middle = stops.first { abs($0.location * 30 - 9) < 0.0001 }
+    #expect(abs((middle?.remaining ?? 0) - 0.646) < 0.001)
+}
+
+@Test func theSeamKeepsItsLengthInDeeperSurfacesAndFadesInEvenly() {
+    let small = DockSeam.stops(depth: 30, line: 3, start: 15, amount: 1)
+    let large = DockSeam.stops(depth: 226, line: 3, start: 15, amount: 1)
+    for (one, other) in zip(small, large).dropLast() {
+        #expect(abs(one.location * 30 - other.location * 226) < 0.0001 && one.remaining == other.remaining)
+    }
+    #expect(DockSeam.stops(depth: 30, line: 3, start: 15, amount: 0).allSatisfy { $0.remaining == 1 })
+    // Sizes on the way in and out of a hidden notch.
+    #expect(DockSeam.stops(depth: 0, line: 3, start: 0, amount: 1).isEmpty)
+    #expect(DockSeam.stops(depth: 2, line: 3, start: 15, amount: 1).allSatisfy { (0...1).contains($0.location) })
 }

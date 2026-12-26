@@ -88,3 +88,30 @@ enum DockQuerySupport {
 
     static func isVerified(major: Int, minor: Int) -> Bool { verified.contains([major, minor]) }
 }
+
+/// How the glass color fades out where a notch meets the Dock.
+enum DockSeam {
+    struct Stop: Equatable, Sendable {
+        /// From the flat side (0) to the side across from it (1).
+        var location: CGFloat
+        /// The part of the color that is left.
+        var remaining: CGFloat
+    }
+
+    /// - Parameters:
+    ///   - depth: the surface's size away from the flat side.
+    ///   - line: where the Dock begins. From there to the flat side no color is left.
+    ///   - start: where the color begins to fade. Both are measured from the flat side.
+    ///   - amount: 0 for an even color, 1 for the complete fade.
+    static func stops(depth: CGFloat, line: CGFloat, start: CGFloat, amount: CGFloat) -> [Stop] {
+        guard depth > 0 else { return [] }
+        let line = min(max(0, line), depth), start = min(max(line, start), depth)
+        let amount = min(1, max(0, amount)), steps = 8
+        let fade = (0...steps).map { step in
+            // Slow at first, so that the color stays behind the lower half of the text.
+            let t = CGFloat(step) / CGFloat(steps)
+            return Stop(location: (line + (start - line) * (1 - t)) / depth, remaining: 1 - amount * pow(t, 1.5))
+        }
+        return [Stop(location: 0, remaining: 1 - amount)] + fade.reversed() + [Stop(location: 1, remaining: 1)]
+    }
+}
