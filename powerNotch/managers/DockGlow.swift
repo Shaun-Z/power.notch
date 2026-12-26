@@ -176,7 +176,8 @@ private struct DockGlowView: View, Animatable {
         let fusion = fusion
         let outline = fusion.outline(
             notchOutline: NotchShape(
-                topCornerRadius: ear, bottomCornerRadius: bottomCornerRadius, liquidCurve: liquidCurve, edge: dock.edge
+                topCornerRadius: ear, bottomCornerRadius: bottomCornerRadius, liquidCurve: liquidCurve, edge: dock.edge,
+                tuck: NotchDisplayArea.dockTuck
             ).path(in: notch)
         ).offsetBy(dx: -windowRect.minX, dy: -windowRect.minY)
         // The light takes its colors from the notch's own, so that they match where the ears end.

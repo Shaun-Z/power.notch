@@ -128,6 +128,8 @@ struct NotchDisplayArea: Equatable, Sendable {
     static let dockOverlap: CGFloat = 3
     /// The ears of a flat side on the Dock. They only widen the outline: the body stays where it is.
     static let dockEar: CGFloat = 12
+    /// The part of the overlap that lies past the Dock's visible edge, where the ears end.
+    static let dockTuck: CGFloat = 2
 
     /// The room between the Dock and a pill next to it, and between the Dock and a surface that floats above it.
     static let besideDockGap: CGFloat = 8

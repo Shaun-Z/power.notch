@@ -770,6 +770,7 @@ struct ContentView: View {
                         dockOverlap: isOnDock ? vm.windowLayout?.dockOverlap ?? 0 : 0,
                         dockFade: isOnDock ? 1 : 0,
                         dockFadeStart: closedVisualHeight / 2,
+                        meetsDockLight: dockGlow != nil,
                         glassOverhang: vm.dragOverhang(reach: NotchGlassBackground.bleed)
                     ))
                     .conditionalModifier(!liquidGlassNotch) { view in

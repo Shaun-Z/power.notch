@@ -121,6 +121,6 @@ private func elements(_ path: Path) -> (moves: Int, closes: Int) {
         #expect(abs(near[5].brightness - far[2].brightness - loss * depth) < 0.0001)
         #expect(abs((far[0].brightness - far[1].brightness) - loss * (far[1].position - far[0].position)) < 0.0001)
         #expect(abs((far[2].brightness - far[1].brightness) - loss * (far[2].position - far[1].position)) < 0.0001)
-        #expect(far[1].brightness == 0.35)
+        #expect(far[1].brightness == 0.5)
     }
 }

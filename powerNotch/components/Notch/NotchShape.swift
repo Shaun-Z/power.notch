@@ -63,19 +63,23 @@ struct NotchShape: Shape {
     private var islandMorph: CGFloat
     /// Where the flat side lies. The "top" and "bottom" radii belong to the flat side and the one across.
     private var edge: NotchEdge
+    /// How far the flat side goes past the line where the ears end.
+    private var tuck: CGFloat
 
     init(
         topCornerRadius: CGFloat? = nil,
         bottomCornerRadius: CGFloat? = nil,
         liquidCurve: Bool = false,
         islandMorph: CGFloat = 0,
-        edge: NotchEdge = .top
+        edge: NotchEdge = .top,
+        tuck: CGFloat = 0
     ) {
         self.topCornerRadius = topCornerRadius ?? 6
         self.bottomCornerRadius = bottomCornerRadius ?? 14
         self.liquidCurve = liquidCurve
         self.islandMorph = islandMorph
         self.edge = edge
+        self.tuck = tuck
     }
 
     var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
@@ -100,7 +104,8 @@ struct NotchShape: Shape {
                 bottomCornerRadius: bottomCornerRadius,
                 liquidCurve: liquidCurve,
                 islandMorph: islandMorph,
-                closeTopEdge: true
+                closeTopEdge: true,
+                tuck: tuck
             )
         }
         path.closeSubpath()
@@ -132,9 +137,12 @@ struct NotchShape: Shape {
         bottomCornerRadius: CGFloat,
         liquidCurve: Bool,
         islandMorph: CGFloat = 0,
-        closeTopEdge: Bool = false
+        closeTopEdge: Bool = false,
+        tuck: CGFloat = 0
     ) -> Path {
         var path = Path()
+        let flatSide = rect.minY
+        let rect = CGRect(x: rect.minX, y: rect.minY + tuck, width: rect.width, height: rect.height - tuck)
         guard rect.width > 0, rect.height > 0 else { return path }
 
         let m = min(1, max(0, islandMorph))
@@ -255,6 +263,10 @@ struct NotchShape: Shape {
         path.addCurve(to: tr3, control1: trC1, control2: trC2)
 
         if closeTopEdge {
+            if tuck > 0 {
+                path.addLine(to: CGPoint(x: tr0.x, y: flatSide))
+                path.addLine(to: CGPoint(x: tl3.x, y: flatSide))
+            }
             path.addLine(to: tl0)
         }
 
@@ -276,6 +288,8 @@ struct NotchRimShape: Shape {
     private var edgeOffset: CGFloat
     private var includeTopEdge: Bool
     private var edge: NotchEdge
+    /// As in `NotchShape`.
+    private var tuck: CGFloat
 
     init(
         topCornerRadius: CGFloat,
@@ -285,7 +299,8 @@ struct NotchRimShape: Shape {
         canvasBleed: CGFloat = 0,
         edgeOffset: CGFloat = 0,
         includeTopEdge: Bool = false,
-        edge: NotchEdge = .top
+        edge: NotchEdge = .top,
+        tuck: CGFloat = 0
     ) {
         self.topCornerRadius = topCornerRadius
         self.bottomCornerRadius = bottomCornerRadius
@@ -295,6 +310,7 @@ struct NotchRimShape: Shape {
         self.edgeOffset = edgeOffset
         self.includeTopEdge = includeTopEdge
         self.edge = edge
+        self.tuck = tuck
     }
 
     var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
@@ -339,7 +355,8 @@ struct NotchRimShape: Shape {
             bottomCornerRadius: adjustedBottomRadius,
             liquidCurve: liquidCurve,
             islandMorph: m,
-            closeTopEdge: includeTopEdge
+            closeTopEdge: includeTopEdge,
+            tuck: tuck
         )
         if includeTopEdge {
             path.closeSubpath()
@@ -492,6 +509,8 @@ struct NotchCardSurface: AnimatableModifier {
     var dockFade: CGFloat = 0
     /// Where that begins, measured from the flat side.
     var dockFadeStart: CGFloat = 0
+    /// The music light goes on around the Dock from where the ears end.
+    var meetsDockLight = false
     /// How much of the band the glass may paint around the outline has to be left out.
     var glassOverhang = EdgeInsets()
 
@@ -527,12 +546,14 @@ struct NotchCardSurface: AnimatableModifier {
     }
 
     func body(content: Content) -> some View {
+        let dockTuck = NotchDisplayArea.dockTuck * dockFade
         let contour = NotchShape(
             topCornerRadius: topCornerRadius,
             bottomCornerRadius: bottomCornerRadius,
             liquidCurve: useLiquidGlass,
             islandMorph: islandMorph,
-            edge: edge
+            edge: edge,
+            tuck: dockTuck
         )
 
         // These decorations consume already-interpolated geometry. The original content keeps
@@ -589,7 +610,9 @@ struct NotchCardSurface: AnimatableModifier {
                         showFluidMusicRim: showFluidMusicRim,
                         outwardMusicGlow: (physicalNotchSize?.height ?? 0) > 0,
                         themeColor: themeColor,
-                        edge: edge
+                        edge: edge,
+                        dockTuck: dockTuck,
+                        meetsDockLight: meetsDockLight
                     )
                 }
                 if showsMoveOutline && isVisible {
@@ -750,8 +773,22 @@ struct NotchGlassBackground: View {
             bottomCornerRadius: bottomCornerRadius,
             liquidCurve: useLiquidGlass,
             islandMorph: islandMorph,
-            edge: edge
+            edge: edge,
+            tuck: NotchDisplayArea.dockTuck * dockFade
         )
+    }
+
+    /// Without any color the glass is a little brighter than the Dock's. This part also covers the overlap,
+    /// where nothing may be painted: the glass itself does not take clicks.
+    private var dockTint: Double {
+        guard #available(macOS 27.0, *), !matchesLightDock else { return 0 }
+        return 0.1
+    }
+
+    /// The color that is painted over it, so that both together are as dark as the glass away from the Dock.
+    private var paintedTint: Color {
+        guard glassAppearanceMode != .custom else { return glassTint }
+        return .black.opacity(1 - (1 - LiquidGlassAppearance.tintOpacity) / (1 - dockTint))
     }
 
     var body: some View {
@@ -791,6 +828,7 @@ struct NotchGlassBackground: View {
                                     height: max(1, geometry.size.height + pad * 2)
                                 )
                                 .clipShape(InsetRectangle(insets: overhang))
+                                .mask { if dockFade > 0 { earTipFade } else { Color.white } }
                                 .offset(x: -pad, y: -pad)
                         }
                     }
@@ -847,6 +885,21 @@ struct NotchGlassBackground: View {
         }
     }
 
+    /// The last points of the ears are too thin for glass: only its dark edge would be left on the Dock's line.
+    private var earTipFade: some View {
+        GeometryReader { geometry in
+            let length = max(1, edge.isVertical ? geometry.size.height : geometry.size.width)
+            let start = min(0.5, Self.bleed / length), end = min(0.5, (Self.bleed + 3) / length)
+            LinearGradient(
+                stops: [
+                    .init(color: .white.opacity(1 - dockFade), location: start), .init(color: .white, location: end),
+                    .init(color: .white, location: 1 - end), .init(color: .white.opacity(1 - dockFade), location: 1 - start),
+                ],
+                startPoint: edge.isVertical ? .top : .leading, endPoint: edge.isVertical ? .bottom : .trailing
+            )
+        }
+    }
+
     /// The glass color, gone where the Dock begins. What covers the Dock has to stay unpainted, because the
     /// window server would send the clicks there to the notch.
     private var fadingTint: some View {
@@ -855,7 +908,7 @@ struct NotchGlassBackground: View {
                 stops: DockSeam.stops(
                     depth: edge.depth(of: geometry.size), line: NotchDisplayArea.dockOverlap,
                     start: dockFadeStart, amount: dockFade
-                ).map { .init(color: glassTint.opacity($0.remaining), location: $0.location) },
+                ).map { .init(color: paintedTint.opacity($0.remaining), location: $0.location) },
                 startPoint: edge.flatSide, endPoint: edge.freeSide
             )
         }
@@ -869,7 +922,10 @@ struct NotchGlassBackground: View {
             // open/close and Hanging Notch <-> Dynamic Island morphing on all displays.
             let hasTint = glassAppearanceMode == .custom || !clearLiquidGlass
             Color.clear
-                .glassEffect(hasTint && dockFade == 0 ? .clear.tint(glassTint) : .clear, in: activeNotchShape)
+                .glassEffect(
+                    hasTint ? .clear.tint(dockFade == 0 ? glassTint : .black.opacity(dockTint)) : .clear,
+                    in: activeNotchShape
+                )
                 .transformEnvironment(\.colorScheme) { if matchesLightDock { $0 = .light } }
                 .overlay {
                     // The glass can only be tinted evenly.
@@ -917,6 +973,10 @@ struct NotchLiquidGlassRim: View {
     var themeColor: NSColor = .white
     /// Only the outline and its fade turn with the edge; the light keeps coming from above.
     var edge: NotchEdge = .top
+    /// As `tuck` in `NotchShape`. The outline and the Dock's are one then, without the flat side.
+    var dockTuck: CGFloat = 0
+    /// As in `NotchCardSurface`.
+    var meetsDockLight = false
 
     private let haloBleed: CGFloat = 18
     private let glassRimBleed: CGFloat = 6
@@ -930,7 +990,7 @@ struct NotchLiquidGlassRim: View {
     /// Always close the top edge on non-notched displays so the path topology never snaps at
     /// `islandMorph == 0.5`; `topEdgeFadeMask` smoothly fades the top edge in/out with `islandMorph`.
     private var includeTopEdge: Bool {
-        !outwardMusicGlow
+        !outwardMusicGlow && dockTuck == 0
     }
 
     private var rimShape: NotchRimShape {
@@ -940,7 +1000,8 @@ struct NotchLiquidGlassRim: View {
             liquidCurve: liquidCurve,
             islandMorph: islandMorph,
             includeTopEdge: includeTopEdge,
-            edge: edge
+            edge: edge,
+            tuck: dockTuck
         )
     }
 
@@ -1005,7 +1066,8 @@ struct NotchLiquidGlassRim: View {
             bottomCornerRadius: bottomCornerRadius,
             liquidCurve: liquidCurve,
             islandMorph: islandMorph,
-            edge: edge
+            edge: edge,
+            tuck: dockTuck
         )
     }
 
@@ -1198,11 +1260,7 @@ struct NotchLiquidGlassRim: View {
                             .opacity(0.62)
                             .blendMode(.plusLighter)
 
-                        if includeTopEdge {
-                            radiantShimmer.clipShape(clipNotchShape)
-                        } else {
-                            radiantShimmer
-                        }
+                        radiantShimmer.clipShape(clipNotchShape)
 
                         // 3. Crisp continuous specular edge keeping the Liquid Glass contour razor-sharp
                         let specularEdge = fluidSpectrumLightField(palette: palette, isCausticPass: false, canvasBleed: 0)
@@ -1215,13 +1273,11 @@ struct NotchLiquidGlassRim: View {
                             }
                             .blendMode(.plusLighter)
 
-                        if includeTopEdge {
-                            specularEdge.clipShape(clipNotchShape)
-                        } else {
-                            specularEdge
-                        }
+                        specularEdge.clipShape(clipNotchShape)
                     }
-                    .mask { topEdgeFadeMask }
+                    .mask {
+                        if meetsDockLight { Color.white } else { topEdgeFadeMask }
+                    }
                 }
             }
             .animation(.easeInOut(duration: 0.32)) { view in
@@ -1326,7 +1382,7 @@ struct NotchLiquidGlassRim: View {
 
         if clipExterior {
             rimContent.clipShape(glassExteriorClipShape, style: FillStyle(eoFill: true))
-        } else if includeTopEdge {
+        } else if !outwardMusicGlow {
             rimContent.clipShape(clipNotchShape)
         } else {
             rimContent

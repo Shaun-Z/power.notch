@@ -253,7 +253,8 @@ private struct NotchMoveGuideView: View {
         let shape = NotchShape(
             topCornerRadius: placement.dockRest == .dock
                 ? NotchSurfaceMetrics.dockEar(height: placement.bodyFrame.height) : nil,
-            bottomCornerRadius: edge.isVertical ? radius : nil, edge: edge
+            bottomCornerRadius: edge.isVertical ? radius : nil, edge: edge,
+            tuck: placement.dockRest == .dock ? NotchDisplayArea.dockTuck : 0
         )
         return (shape, placement.frame)
     }

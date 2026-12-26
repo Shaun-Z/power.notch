@@ -4,7 +4,7 @@ import SwiftUI
 /// display-local.
 struct DockFusion: Equatable, Sendable {
     /// How bright the light still is on the far side of the Dock.
-    static let farBrightness: CGFloat = 0.35
+    static let farBrightness: CGFloat = 0.5
 
     struct Stop: Equatable, Sendable {
         /// Along the Dock's edge.

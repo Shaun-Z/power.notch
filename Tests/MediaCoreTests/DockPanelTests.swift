@@ -625,3 +625,18 @@ private func isBelowHidingDock(_ pill: CGRect, _ edge: NotchEdge?, menuBar: CGFl
         #expect(DockLayering.Magnification(pill: top, area: area, iconSize: 100, menuBarHeight: 30) == nil)
     }
 }
+
+@Test func earsEndOnTheVisibleEdgeOfTheDock() throws {
+    for state in [state(41, 892, 1325, 78, 2), state(0, 58, 56, 884, 3), state(1351, 59, 57, 881, 4)] {
+        guard case .panel(let dock) = state else {
+            Issue.record("\(state)")
+            continue
+        }
+        let visibleEdge = switch dock.edge {
+        case .left: dock.frame.maxX
+        case .right: display.width - dock.frame.minX
+        default: display.height - dock.frame.minY
+        }
+        #expect(visibleEdge == dock.thickness - NotchDisplayArea.dockOverlap + NotchDisplayArea.dockTuck)
+    }
+}
