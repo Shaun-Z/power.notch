@@ -437,13 +437,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    private func frames(of screens: [NSScreen]) -> [String: CGRect] {
+        Dictionary(screens.compactMap { screen in screen.displayUUID.map { ($0, screen.frame) } }) { first, _ in first }
+    }
+
     @objc func screenConfigurationDidChange() {
         let currentScreens = NSScreen.screens
 
         let screensChanged =
             currentScreens.count != previousScreens?.count
-            || Set(currentScreens.compactMap { $0.displayUUID })
-                != Set(previousScreens?.compactMap { $0.displayUUID } ?? [])
+            // By display, so that two displays of the same size trading places count as well.
+            || frames(of: currentScreens) != frames(of: previousScreens ?? [])
             || Set(currentScreens.map { $0.frame }) != Set(previousScreens?.map { $0.frame } ?? [])
 
         previousScreens = currentScreens
