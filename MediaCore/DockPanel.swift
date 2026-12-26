@@ -24,23 +24,52 @@ enum DockState: Equatable, Sendable {
     }
 }
 
-/// Whether to rely on what the private query says about the Dock.
+/// Whether to rely on what the private query says about the Dock. The public visible frame follows a little
+/// later, so a difference only counts once both had the time to settle.
 struct DockTrust: Equatable, Sendable {
-    /// The public visible frame is this late at most, in seconds, after the Dock's own notice.
+    /// The visible frame is this late at most, in seconds.
     static let settlingTime = 0.2
 
-    private(set) var isTrusted = false
+    /// The comparison that is still due. A newer one replaces it.
+    struct Check: Equatable, Sendable { fileprivate let number: Int }
 
-    /// - Parameter isFinal: both numbers had the time to settle. Until then a difference says nothing.
-    /// - Returns: whether to compare again once they had.
-    mutating func compared(agrees: Bool, isFinal: Bool) -> Bool {
-        if agrees {
-            isTrusted = true
-        } else if isFinal {
-            isTrusted = false
-        }
-        return !agrees && !isFinal && isTrusted
+    private(set) var isTrusted: Bool
+    private(set) var pending: Check?
+    private var count = 0
+
+    /// - Parameter agrees: whether both sources tell the same at launch.
+    init(agrees: Bool) { isTrusted = agrees }
+
+    /// The Dock changed. A Dock that was right until now is followed at once.
+    /// - Returns: the comparison to make after `settlingTime`.
+    mutating func dockDidChange() -> Check {
+        count += 1
+        let check = Check(number: count)
+        pending = check
+        return check
     }
+
+    /// The visible frames changed, or something else about the displays did.
+    /// - Returns: the comparison to make after `settlingTime`, unless one is on its way.
+    mutating func displaysDidChange(agrees: Bool) -> Check? {
+        if agrees {
+            // Without a change of the Dock, a Dock that turned out wrong is not tried again.
+            if pending != nil { isTrusted = true }
+            pending = nil
+            return nil
+        }
+        return isTrusted && pending == nil ? dockDidChange() : nil
+    }
+
+    /// The numbers had their time.
+    mutating func settled(_ check: Check, agrees: Bool) {
+        guard check == pending else { return }
+        pending = nil
+        isTrusted = agrees
+    }
+
+    /// Neither number is used for now.
+    mutating func suspend() { pending = nil }
 }
 
 /// The Dock's visible panel, in display-local coordinates with the origin at the top left.

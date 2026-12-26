@@ -173,21 +173,70 @@ private let origin = NotchClosedPlacement(
     #expect(unknown.dockEdge == .bottom && unknown.dock == nil)
 }
 
-@Test func aDifferenceOnlyCountsOnceTheNumbersHaveSettled() {
-    var trust = DockTrust()
-    func compare(_ agrees: Bool, isFinal: Bool) -> [Bool] {
-        let again = trust.compared(agrees: agrees, isFinal: isFinal)
-        return [trust.isTrusted, again]
+@Test func aDockThatWasRightIsFollowedUntilTheNumbersHaveSettled() {
+    var trust = DockTrust(agrees: true)
+    let check = trust.dockDidChange()
+    #expect(trust.isTrusted)
+    // The visible frame is late: it still tells the old place.
+    let another = trust.displaysDidChange(agrees: false)
+    #expect(trust.isTrusted && another == nil && trust.pending == check)
+    trust.settled(check, agrees: true)
+    #expect(trust.isTrusted && trust.pending == nil)
+
+    // It may also be there before the time is up.
+    let second = trust.dockDidChange()
+    let none = trust.displaysDidChange(agrees: true)
+    #expect(trust.isTrusted && none == nil && trust.pending == nil)
+    trust.settled(second, agrees: false)
+    #expect(trust.isTrusted)
+}
+
+@Test func aDockThatIsWrongStaysOutUntilItChanges() {
+    for start in [true, false] {
+        var trust = DockTrust(agrees: start)
+        if start {
+            let check = trust.dockDidChange()
+            trust.settled(check, agrees: false)
+        }
+        #expect(!trust.isTrusted)
+        // Agreeing again is not enough by itself.
+        for agrees in [true, false, true] {
+            let check = trust.displaysDidChange(agrees: agrees)
+            #expect(!trust.isTrusted && check == nil)
+        }
+        // The next change is a new try, but only counts once compared.
+        let check = trust.dockDidChange()
+        #expect(!trust.isTrusted)
+        trust.settled(check, agrees: true)
+        #expect(trust.isTrusted)
     }
-    // At launch, and from then on until the first match.
-    #expect(compare(false, isFinal: true) == [false, false])
-    #expect(compare(false, isFinal: false) == [false, false])
-    #expect(compare(true, isFinal: false) == [true, false])
-    // The visible frame is late: look again.
-    #expect(compare(false, isFinal: false) == [true, true])
-    #expect(compare(true, isFinal: true) == [true, false])
-    #expect(compare(false, isFinal: false) == [true, true])
-    #expect(compare(false, isFinal: true) == [false, false])
+}
+
+@Test func everyChangeOfTheDockStartsTheTimeAgain() {
+    var trust = DockTrust(agrees: true)
+    let first = trust.dockDidChange(), second = trust.dockDidChange()
+    #expect(first != second)
+    trust.settled(first, agrees: false)
+    #expect(trust.isTrusted && trust.pending == second)
+    trust.settled(second, agrees: false)
+    #expect(!trust.isTrusted)
+}
+
+@Test func aDifferenceWithoutANoticeFromTheDockIsLookedInto() throws {
+    var trust = DockTrust(agrees: true)
+    let found = trust.displaysDidChange(agrees: false)
+    let check = try #require(found)
+    #expect(trust.isTrusted)
+    trust.settled(check, agrees: false)
+    #expect(!trust.isTrusted)
+}
+
+@Test func aDockThatStartsToHideCallsOffTheComparison() {
+    var trust = DockTrust(agrees: true)
+    let check = trust.dockDidChange()
+    trust.suspend()
+    trust.settled(check, agrees: false)
+    #expect(trust.isTrusted)
 }
 
 @Test func aDockThatHidesByItselfNeverLiftsThePill() throws {

@@ -31,8 +31,7 @@ final class DockObserver: NSObject {
     private var getDockRect: GetDockRect?
     /// In global coordinates with the origin at the top left of the main display.
     private var report: Report?
-    private var trust = DockTrust()
-    private var comparison: Task<Void, Never>?
+    private var trust = DockTrust(agrees: false)
 
     private struct Report: Equatable {
         var rect: CGRect
@@ -45,7 +44,8 @@ final class DockObserver: NSObject {
         dockDefaults?.addObserver(self, forKeyPath: Self.autohideKey, options: [], context: nil)
         setUpDockQuery()
         read()
-        compare(isFinal: true)
+        // While the Dock hides itself, neither number is used until it stops.
+        trust = DockTrust(agrees: !hidesAutomatically && agreesWithVisibleFrames)
     }
 
     nonisolated override func observeValue(
@@ -80,15 +80,14 @@ final class DockObserver: NSObject {
 
     /// Reads the Dock again after the displays or their visible frames changed.
     func refresh() {
-        read()
-        compare(isFinal: false)
+        if read() { compareLater(trust.dockDidChange()) }
+        guard !hidesAutomatically else { return trust.suspend() }
+        if let check = trust.displaysDidChange(agrees: agreesWithVisibleFrames) { compareLater(check) }
     }
 
-    /// The visible frame follows the Dock's own notice a little later. A Dock that was right until now is
-    /// followed at once and compared afterwards.
     private func dockDidChange() {
         guard read() else { return }
-        compareLater()
+        compareLater(trust.dockDidChange())
         onChange?()
     }
 
@@ -114,29 +113,20 @@ final class DockObserver: NSObject {
         return Report(rect: rect.pointee, orientation: orientation.pointee)
     }
 
-    /// Compares the report with the public visible frames.
-    private func compare(isFinal: Bool) {
-        // Neither number is used while the Dock hides itself.
-        guard !hidesAutomatically else { return }
-        let agrees = NSScreen.screens.allSatisfy {
+    private var agreesWithVisibleFrames: Bool {
+        NSScreen.screens.allSatisfy {
             reportedState(on: $0).agrees(
                 withVisibleFrame: $0.localRect(fromGlobal: $0.visibleFrame), displaySize: $0.frame.size
             )
         }
-        if trust.compared(agrees: agrees, isFinal: isFinal), comparison == nil { compareLater() }
-        if agrees || isFinal {
-            comparison?.cancel()
-            comparison = nil
-        }
     }
 
-    private func compareLater() {
-        comparison?.cancel()
-        comparison = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(DockTrust.settlingTime))
-            guard !Task.isCancelled, let self else { return }
+    private func compareLater(_ check: DockTrust.Check) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + DockTrust.settlingTime) { [weak self] in
+            guard let self, check == trust.pending else { return }
+            guard !hidesAutomatically else { return trust.suspend() }
             let wasTrusted = trust.isTrusted
-            compare(isFinal: true)
+            trust.settled(check, agrees: agreesWithVisibleFrames)
             if trust.isTrusted != wasTrusted { onChange?() }
         }
     }
