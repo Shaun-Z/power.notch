@@ -857,6 +857,11 @@ struct NotchGlassBackground: View {
                                         endPoint: edge.freeSide
                                     )
                                 )
+                                // Over a deep surface the gradient is too coarse for this edge, and what is
+                                // behind the glass would show as a line. The top edge keeps its look.
+                                .overlay {
+                                    Color.white.padding(edge.flatSideInsets(pad + 2)).opacity(edge == .top ? 0 : 1)
+                                }
                                 .frame(
                                     width: max(1, geometry.size.width + pad * 2),
                                     height: max(1, geometry.size.height + pad * 2)
