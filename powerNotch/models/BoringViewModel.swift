@@ -477,6 +477,8 @@ class BoringViewModel: NSObject, ObservableObject {
               let screen = screenUUID.flatMap({ NSScreen.screen(withUUID: $0) }),
               let origin = originPlacement
         else { return false }
+        // The Dock may have sent the pill on its way before it was grabbed.
+        cancelGlide()
         let metrics = layoutMetrics
         let area = currentDisplayArea(on: screen)
         let previous = drag?.update.anchor ?? startAnchor
