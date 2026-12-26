@@ -120,24 +120,38 @@ struct NotchDisplayArea: Equatable, Sendable {
     static let dockEar: CGFloat = 12
     /// The part of the overlap that lies past the Dock's visible edge, where the ears end.
     static let dockTuck: CGFloat = 2
+    /// Between the Dock and an outline that does not fit on it.
+    static let dockGap: CGFloat = 6
+    /// Between the Dock's ends and a pill next to it.
+    static let dockSideGap: CGFloat = 8
 
     var size: CGSize
     var insets = NotchEdgeInsets()
     /// How far the flat side of a notch goes past an inset edge.
     var flatSideOverlap: CGFloat = 0
+    /// The part of the Dock's line a flat side may lie on. Without it nothing lies on the Dock.
+    var dockSpan: DockSpan?
+    /// The middle of the Dock along its edge.
+    var dockCenter: CGFloat?
 
-    init(size: CGSize, insets: NotchEdgeInsets = .init(), flatSideOverlap: CGFloat = 0) {
+    init(size: CGSize, insets: NotchEdgeInsets = .init(), flatSideOverlap: CGFloat = 0, dockSpan: DockSpan? = nil) {
         self.size = size
         self.insets = insets
         self.flatSideOverlap = flatSideOverlap
+        self.dockSpan = dockSpan
     }
 
     /// Finds the Dock from the part of the display that the system leaves to windows, in display-local
     /// coordinates. The top edge always counts as the display's own: the notch may cover the menu bar.
-    /// Where the Dock ends along its edge is not known, so the line counts for the whole edge.
-    /// - Parameter dockHides: the Dock hides by itself. Then every edge is the display's own, whatever the
-    ///   system reports: its numbers may not follow a Dock that the pointer brings out or sends away.
-    init(size: CGSize, visibleFrame: CGRect, dockHides: Bool = false) {
+    /// - Parameters:
+    ///   - dockHides: the Dock hides by itself. Then every edge is the display's own, whatever the system
+    ///     reports: its numbers may not follow a Dock that the pointer brings out or sends away.
+    ///   - dockEnds: where the Dock ends along its edge, if that is known.
+    ///   - tiles: tell how long the Dock is at least when its ends are not known.
+    init(
+        size: CGSize, visibleFrame: CGRect, dockHides: Bool = false,
+        dockEnds: ClosedRange<CGFloat>? = nil, tiles: DockTiles? = nil
+    ) {
         self.init(size: size, flatSideOverlap: Self.dockOverlap)
         if dockHides { return }
         // `contains` is false for values that are not finite, but true for the null rect.
@@ -154,19 +168,36 @@ struct NotchDisplayArea: Equatable, Sendable {
               thickness >= Self.minimumDockThickness, thickness < length / 2
         else { return }
         insets[edge] = thickness
+        // At the sides the Dock has the part below the menu bar for itself.
+        let center = edge.isVertical ? (visibleFrame.minY + size.height) / 2 : size.width / 2
+        dockCenter = center
+        dockSpan = dockEnds.flatMap { DockSpan(dock: $0, thickness: thickness) } ?? tiles.flatMap {
+            DockSpan(minimumLength: $0.minimumLength(thickness: thickness), center: center, thickness: thickness)
+        }
     }
 
     /// The edge the Dock is on.
     var dockEdge: NotchEdge? { [.bottom, .left, .right].first { insets[$0] > 0 } }
 
-    /// The part of the display along `edge`, all of it.
-    func strip(on edge: NotchEdge, depth: CGFloat) -> CGRect {
-        switch edge {
+    /// The part of the display along `edge`, all of it unless `range` is given.
+    func strip(on edge: NotchEdge, depth: CGFloat, range: ClosedRange<CGFloat>? = nil) -> CGRect {
+        let strip = switch edge {
         case .left: CGRect(x: 0, y: 0, width: depth, height: size.height)
         case .right: CGRect(x: size.width - depth, y: 0, width: depth, height: size.height)
         case .top: CGRect(x: 0, y: 0, width: size.width, height: depth)
         case .bottom: CGRect(x: 0, y: size.height - depth, width: size.width, height: depth)
         }
+        return range.map { strip.limited(to: $0, along: edge) } ?? strip
+    }
+
+    /// The display next to the Dock, down to its own edge. Known only with the Dock's ends.
+    /// - Parameter length: what has to fit there along the edge.
+    func besideDock(length: CGFloat) -> [CGRect] {
+        guard let edge = dockEdge, let dock = dockSpan?.dock else { return [] }
+        let end = edge.length(of: size)
+        return [(0, dock.lowerBound - Self.dockSideGap), (dock.upperBound + Self.dockSideGap, end)]
+            .filter { $0.1 - $0.0 >= max(length, 0) && $0.1 > $0.0 }
+            .map { CGRect(origin: .zero, size: size).limited(to: $0.0...$0.1, along: edge) }
     }
 
     /// How far an outline reaches past the line it rests on.
@@ -208,6 +239,21 @@ struct NotchDisplayArea: Equatable, Sendable {
             width: horizontal ? size.width - left - right : size.width,
             height: vertical ? size.height - top - bottom : size.height
         )
+    }
+}
+
+extension CGRect {
+    /// The part of the rect in `range`, which runs along `edge`.
+    func limited(to range: ClosedRange<CGFloat>, along edge: NotchEdge) -> CGRect {
+        let length = range.upperBound - range.lowerBound
+        return intersection(edge.isVertical
+            ? CGRect(x: minX, y: range.lowerBound, width: width, height: length)
+            : CGRect(x: range.lowerBound, y: minY, width: length, height: height))
+    }
+
+    /// The same rect with its center at `position` along `edge`.
+    func centered(at position: CGFloat, along edge: NotchEdge) -> CGRect {
+        edge.isVertical ? offsetBy(dx: 0, dy: position - midY) : offsetBy(dx: position - midX, dy: 0)
     }
 }
 
@@ -256,19 +302,24 @@ struct NotchPlacementRecord: Equatable, Codable, Sendable {
     var x: Double
     var y: Double
     var attachedEdge: NotchEdge?
+    /// Set when the pill was at the display's own edge, not on the Dock. Next to a Dock it can go there again.
+    var isAtDisplayEdge: Bool?
 
-    init(x: Double, y: Double, attachedEdge: NotchEdge?) {
+    init(x: Double, y: Double, attachedEdge: NotchEdge?, isAtDisplayEdge: Bool? = nil) {
         self.x = x
         self.y = y
         self.attachedEdge = attachedEdge
+        self.isAtDisplayEdge = isAtDisplayEdge
     }
 
-    init?(frame: CGRect, attachedEdge: NotchEdge?, displaySize: CGSize) {
+    init?(frame: CGRect, attachedEdge: NotchEdge?, isAtDisplayEdge: Bool? = nil, displaySize: CGSize) {
         guard displaySize.width > 0, displaySize.height > 0 else { return nil }
         let x = Double(frame.midX / displaySize.width)
         let y = Double(frame.midY / displaySize.height)
         guard x.isFinite, y.isFinite else { return nil }
-        self.init(x: min(1, max(0, x)), y: min(1, max(0, y)), attachedEdge: attachedEdge)
+        self.init(
+            x: min(1, max(0, x)), y: min(1, max(0, y)), attachedEdge: attachedEdge, isAtDisplayEdge: isAtDisplayEdge
+        )
     }
 
     /// `nil` when the record is damaged, which means the notch belongs at the origin.
@@ -281,6 +332,18 @@ struct NotchPlacementRecord: Equatable, Codable, Sendable {
     }
 }
 
+/// How a surface relates to the Dock.
+enum NotchDockRelation: Equatable, Sendable {
+    /// It has nothing to do with the Dock.
+    case none
+    /// Its flat side lies on the Dock's line.
+    case onDock
+    /// It is too long for the Dock, or the Dock's length is not known: an island a little off the Dock's line.
+    case offDock
+    /// At the display's own edge, next to the Dock.
+    case besideDock
+}
+
 /// Where a closed pill is shown.
 struct NotchClosedPlacement: Equatable, Sendable {
     /// The complete visible outline, ears included.
@@ -290,8 +353,9 @@ struct NotchClosedPlacement: Equatable, Sendable {
     var edge: NotchEdge?
     /// How far the ears stand out above and below the body on the left and right edges.
     var sideEar: CGFloat = 0
-    /// The pill rests on the Dock's line.
-    var isOnDock = false
+    var dockRelation = NotchDockRelation.none
+
+    var isOnDock: Bool { dockRelation == .onDock }
 
     /// The outline without those ears, where the content is.
     var bodyFrame: CGRect { frame.insetBy(dx: 0, dy: sideEar) }
@@ -300,8 +364,18 @@ struct NotchClosedPlacement: Equatable, Sendable {
 /// What a drag currently holds on to.
 enum NotchDragAnchor: Equatable, Sendable {
     case origin
+    /// On the edge the Dock is on, this is the Dock.
     case edge(NotchEdge)
+    /// The display's own edge, next to the Dock.
+    case besideDock(NotchEdge)
     case free
+
+    var edge: NotchEdge? {
+        switch self {
+        case .edge(let edge), .besideDock(let edge): edge
+        case .origin, .free: nil
+        }
+    }
 }
 
 struct NotchDragUpdate: Equatable, Sendable {
@@ -345,6 +419,8 @@ struct NotchExpansion: Equatable, Sendable {
     var accessoryFrame: CGRect
     /// As in `NotchClosedPlacement`.
     var sideEar: CGFloat = 0
+    /// The card's frame with the gap between it and the Dock. The pointer does not leave the card there.
+    var hoverFrame: CGRect
 
     var bodyFrame: CGRect { cardFrame.insetBy(dx: 0, dy: sideEar) }
 }
@@ -364,6 +440,7 @@ struct NotchWindowLayout: Equatable, Sendable {
         var layout = self
         layout.closed = target
         layout.closed.edge = closed.edge
+        layout.dockOverlap = target.isOnDock ? NotchDisplayArea.dockOverlap : 0
         layout.windowFrame = windowFrame.union(targetWindow)
         return layout
     }
@@ -400,6 +477,11 @@ struct NotchWindowLayout: Equatable, Sendable {
 enum NotchPlacementGeometry {
     static let edgeAttachDistance: CGFloat = 12
     static let edgeReleaseDistance: CGFloat = 20
+    /// How far along its edge a pill may have to move to fit on the Dock, or next to it.
+    static let dockAttachShift: CGFloat = 12
+    static let dockReleaseShift: CGFloat = 24
+    /// A pill that was too long for the Dock has to be this much shorter than it to go back.
+    static let dockRefitMargin: CGFloat = 8
     static let originAttachDistance = CGSize(width: 16, height: 12)
     static let originReleaseDistance = CGSize(width: 24, height: 20)
     static let accessoryHeight: CGFloat = 20
@@ -483,19 +565,25 @@ enum NotchPlacementGeometry {
     /// Turns a stored record into the frame to show now. Returns `nil` when the notch belongs at the
     /// origin. The result is never written back, so a pill that had to move to fit wider content
     /// returns to the user's position when the content shrinks.
+    /// - Parameter wasOffDock: the pill is too long for the Dock right now.
     static func closedPlacement(
         record: NotchPlacementRecord?,
         mode: NotchDisplayMode,
         metrics: NotchSurfaceMetrics,
         area: NotchDisplayArea,
-        physicalNotch: CGRect?
+        physicalNotch: CGRect?,
+        wasOffDock: Bool = false
     ) -> NotchClosedPlacement? {
         guard let record, let center = record.center(in: area.size) else { return nil }
-        var edge = record.attachedEdge
+        var edge = record.attachedEdge, prefersDisplayEdge = record.isAtDisplayEdge == true
         if edge == nil, mode == .notch {
             edge = nearestEdge(to: body(center: center, metrics: metrics), in: area.bounds)
+            prefersDisplayEdge = true
         }
-        let placement = placement(center: center, edge: edge, mode: mode, metrics: metrics, area: area)
+        let placement = placement(
+            center: center, edge: edge, mode: mode, metrics: metrics, area: area,
+            prefersDisplayEdge: prefersDisplayEdge, wasOffDock: wasOffDock
+        )
         guard let physicalNotch, overlaps(placement.frame, physicalNotch) else { return placement }
         return avoiding(
             physicalNotch, placement: placement, edge: edge, metrics: metrics,
@@ -504,25 +592,119 @@ enum NotchPlacementGeometry {
     }
 
     /// Puts the pill as close to `center` as its edge and the Dock allow.
+    /// - Parameter prefersDisplayEdge: next to the Dock the pill goes to the display's own edge if there is room.
     private static func placement(
         center: CGPoint,
         edge: NotchEdge?,
         mode: NotchDisplayMode,
         metrics: NotchSurfaceMetrics,
-        area: NotchDisplayArea
+        area: NotchDisplayArea,
+        prefersDisplayEdge: Bool = false,
+        wasOffDock: Bool = false
     ) -> NotchClosedPlacement {
-        let isOnDock = edge != nil && edge == area.dockEdge
-        let silhouette = NotchSilhouette.resolve(isAtOrigin: false, attachedEdge: edge, mode: mode)
-        let metrics = isOnDock ? metrics.onDock : metrics
-        return NotchClosedPlacement(
-            frame: frame(
-                center: center, size: metrics.outerSize(for: silhouette), edge: edge, in: area.bounds(for: silhouette)
-            ),
-            silhouette: silhouette,
-            edge: edge,
-            sideEar: metrics.verticalEar(for: silhouette),
-            isOnDock: isOnDock
+        guard mode != .island, let edge, edge == area.dockEdge else {
+            let silhouette = NotchSilhouette.resolve(isAtOrigin: false, attachedEdge: edge, mode: mode)
+            let size = metrics.outerSize(for: silhouette)
+            return NotchClosedPlacement(
+                frame: edge == nil && mode != .island
+                    ? floatingFrame(center: center, size: size, area: area)
+                    : frame(center: center, size: size, edge: edge, in: area.bounds),
+                silhouette: silhouette,
+                edge: edge,
+                sideEar: metrics.verticalEar(for: silhouette)
+            )
+        }
+        if prefersDisplayEdge, let place = besideDock(center: center, edge: edge, metrics: metrics, area: area),
+           place.isOverRoom
+        {
+            return place.placement
+        }
+        return onDock(center: center, edge: edge, metrics: metrics, area: area, wasOffDock: wasOffDock)
+    }
+
+    /// An island that is not attached stays off the Dock. It may go next to it, down to the display's edge.
+    private static func floatingFrame(center: CGPoint, size: CGSize, area: NotchDisplayArea) -> CGRect {
+        let length = area.dockEdge?.length(of: size) ?? 0
+        func shift(_ frame: CGRect) -> CGFloat { hypot(frame.midX - center.x, frame.midY - center.y) }
+        return ([area.bounds] + area.besideDock(length: length))
+            .map { frame(center: center, size: size, edge: nil, in: $0) }
+            .min { shift($0) < shift($1) } ?? frame(center: center, size: size, edge: nil, in: area.bounds)
+    }
+
+    // MARK: On the Dock and next to it
+
+    private static func position(of point: CGPoint, along edge: NotchEdge) -> CGFloat {
+        edge.isVertical ? point.y : point.x
+    }
+
+    private static func fits(_ size: CGSize, on edge: NotchEdge, area: NotchDisplayArea, margin: CGFloat = 0) -> Bool {
+        guard let span = area.dockSpan else { return false }
+        return edge.length(of: size) + margin <= span.length + 0.01
+    }
+
+    /// Where a flat side lies on the Dock.
+    private static func dockRegion(_ edge: NotchEdge, area: NotchDisplayArea) -> CGRect {
+        let bounds = area.bounds(for: .notch(edge))
+        return area.dockSpan.map { bounds.limited(to: $0.straight, along: edge) } ?? bounds
+    }
+
+    /// Where outlines stay that do not touch the Dock.
+    private static func regionOffDock(_ edge: NotchEdge, area: NotchDisplayArea) -> CGRect {
+        let bounds = area.bounds, gap = NotchDisplayArea.dockGap
+        return CGRect(
+            x: bounds.minX + (edge == .left ? gap : 0), y: bounds.minY,
+            width: bounds.width - (edge.isVertical ? gap : 0), height: bounds.height - (edge == .bottom ? gap : 0)
         )
+    }
+
+    /// The pill on the Dock, or a little off it when it is too long.
+    private static func onDock(
+        center: CGPoint, edge: NotchEdge, metrics: NotchSurfaceMetrics, area: NotchDisplayArea, wasOffDock: Bool = false
+    ) -> NotchClosedPlacement {
+        let onDock = metrics.onDock, silhouette = NotchSilhouette.notch(edge)
+        let size = onDock.outerSize(for: silhouette)
+        if fits(size, on: edge, area: area, margin: wasOffDock ? dockRefitMargin : 0) {
+            return NotchClosedPlacement(
+                frame: frame(center: center, size: size, edge: edge, in: dockRegion(edge, area: area)),
+                silhouette: silhouette, edge: edge, sideEar: onDock.verticalEar(for: silhouette), dockRelation: .onDock
+            )
+        }
+        var center = center
+        if let middle = area.dockSpan?.center {
+            if edge.isVertical { center.y = middle } else { center.x = middle }
+        }
+        return NotchClosedPlacement(
+            frame: frame(center: center, size: metrics.islandSize, edge: edge, in: regionOffDock(edge, area: area)),
+            silhouette: .island, edge: edge, dockRelation: .offDock
+        )
+    }
+
+    /// The pill at the display's own edge next to the Dock, on the side that is closer. `nil` without room.
+    /// - Returns: `isOverRoom` tells whether `center` is beside the Dock itself.
+    private static func besideDock(
+        center: CGPoint, edge: NotchEdge, metrics: NotchSurfaceMetrics, area: NotchDisplayArea
+    ) -> (placement: NotchClosedPlacement, isOverRoom: Bool)? {
+        guard edge == area.dockEdge, let dock = area.dockSpan?.dock else { return nil }
+        let silhouette = NotchSilhouette.notch(edge), size = metrics.outerSize(for: silhouette)
+        let position = position(of: center, along: edge)
+        let isPastDock = position < dock.lowerBound || position > dock.upperBound
+        let places = area.besideDock(length: edge.length(of: size)).map { room in
+            let frame = frame(center: center, size: size, edge: edge, in: room)
+            return (frame: frame, shift: shift(from: center, to: frame, along: edge))
+        }
+        guard let nearest = places.min(by: { $0.shift < $1.shift }) else { return nil }
+        let middle = (dock.lowerBound + dock.upperBound) / 2
+        let place = NotchClosedPlacement(
+            frame: nearest.frame, silhouette: silhouette, edge: edge,
+            sideEar: metrics.verticalEar(for: silhouette), dockRelation: .besideDock
+        )
+        let shown = self.position(of: CGPoint(x: nearest.frame.midX, y: nearest.frame.midY), along: edge)
+        return (place, isPastDock && (shown < middle) == (position < middle))
+    }
+
+    /// How far a pill has to move along `edge` from `center`.
+    private static func shift(from center: CGPoint, to frame: CGRect, along edge: NotchEdge) -> CGFloat {
+        abs(position(of: center, along: edge) - (edge.isVertical ? frame.midY : frame.midX))
     }
 
     private static func avoiding(
@@ -583,24 +765,56 @@ enum NotchPlacementGeometry {
             return NotchDragUpdate(placement: origin, anchor: .origin)
         }
 
-        let bounds = area.bounds
         // The body keeps one size whatever the outline is, so a change of shape cannot undo the snap.
         let body = body(center: center, metrics: metrics)
-        let edge: NotchEdge?
         if mode == .island {
             // No magnet, but remember the edge the pill was pushed against.
-            edge = nearestEdge(to: body, in: bounds, within: 0)
-        } else if case .edge(let current) = previous,
-                  distance(from: body, to: current, in: bounds) <= edgeReleaseDistance
-        {
-            edge = current
-        } else {
-            edge = nearestEdge(to: body, in: bounds, within: edgeAttachDistance)
+            let edge = nearestEdge(to: body, in: area.bounds, within: 0)
+            return NotchDragUpdate(
+                placement: placement(center: center, edge: edge, mode: mode, metrics: metrics, area: area),
+                anchor: edge.map(NotchDragAnchor.edge) ?? .free
+            )
         }
 
+        func placed(at anchor: NotchDragAnchor) -> NotchClosedPlacement? {
+            if case .besideDock(let edge) = anchor {
+                return besideDock(center: center, edge: edge, metrics: metrics, area: area)?.placement
+            }
+            return placement(center: center, edge: anchor.edge, mode: mode, metrics: metrics, area: area)
+        }
+        /// How far the body is from the edge, or `nil` when it would have to move too far along it.
+        func distance(to anchor: NotchDragAnchor, shiftLimit: CGFloat) -> CGFloat? {
+            guard let edge = anchor.edge, let place = placed(at: anchor) else { return nil }
+            var bounds = area.bounds
+            if case .besideDock = anchor { bounds = CGRect(origin: .zero, size: area.size) }
+            if edge == area.dockEdge, area.dockSpan != nil,
+               shift(from: center, to: place.frame, along: edge) > shiftLimit { return nil }
+            return self.distance(from: body, to: edge, in: bounds)
+        }
+
+        var anchor = previous
+        // The Dock may have moved to another edge meanwhile.
+        if case .besideDock(let edge) = previous, edge != area.dockEdge { anchor = .edge(edge) }
+        if let current = distance(to: anchor, shiftLimit: dockReleaseShift), current <= edgeReleaseDistance,
+           let placement = placed(at: anchor)
+        {
+            return NotchDragUpdate(placement: placement, anchor: anchor)
+        }
+        anchor = .free
+        var nearest = CGFloat.infinity
+        for edge in NotchEdge.allCases {
+            for candidate in [NotchDragAnchor.edge(edge)] + (edge == area.dockEdge ? [.besideDock(edge)] : []) {
+                guard let candidateDistance = distance(to: candidate, shiftLimit: dockAttachShift),
+                      candidateDistance <= edgeAttachDistance, candidateDistance < nearest
+                else { continue }
+                nearest = candidateDistance
+                anchor = candidate
+            }
+        }
         return NotchDragUpdate(
-            placement: placement(center: center, edge: edge, mode: mode, metrics: metrics, area: area),
-            anchor: edge.map(NotchDragAnchor.edge) ?? .free
+            placement: placed(at: anchor)
+                ?? placement(center: center, edge: nil, mode: mode, metrics: metrics, area: area),
+            anchor: anchor
         )
     }
 
@@ -614,7 +828,9 @@ enum NotchPlacementGeometry {
         guard mode == .notch, update.anchor == .free else { return nil }
         let frame = update.placement.frame, center = CGPoint(x: frame.midX, y: frame.midY)
         let edge = nearestEdge(to: frame, in: area.bounds)
-        return placement(center: center, edge: edge, mode: mode, metrics: metrics, area: area)
+        return placement(
+            center: center, edge: edge, mode: mode, metrics: metrics, area: area, prefersDisplayEdge: true
+        )
     }
 
     /// The record to store when the pill is released, or `nil` to return it to the origin.
@@ -628,15 +844,19 @@ enum NotchPlacementGeometry {
         var frame = update.placement.frame
         if update.anchor == .origin { return nil }
         if let physicalNotch, overlaps(frame, physicalNotch) { return nil }
-        var edge: NotchEdge?
-        if case .edge(let current) = update.anchor { edge = current }
+        var edge = update.anchor.edge, relation = update.placement.dockRelation
         if let settled = settledPlacement(update, mode: mode, metrics: metrics, area: area) {
             // Settling can bring the pill to the hardware notch.
             edge = settled.edge
             frame = settled.frame
+            relation = settled.dockRelation
             if let physicalNotch, overlaps(frame, physicalNotch) { return nil }
         }
-        return NotchPlacementRecord(frame: frame, attachedEdge: edge, displaySize: area.size)
+        // The top edge never has a Dock.
+        let isAtDisplayEdge = edge != nil && edge != .top && (edge != area.dockEdge || relation == .besideDock)
+        return NotchPlacementRecord(
+            frame: frame, attachedEdge: edge, isAtDisplayEdge: isAtDisplayEdge ? true : nil, displaySize: area.size
+        )
     }
 
     /// The place to show for a floating pill while it is dragged, or `nil` when releasing it now would
@@ -662,10 +882,11 @@ enum NotchPlacementGeometry {
         area: NotchDisplayArea,
         physicalNotch: CGRect?
     ) -> NotchExpansion {
+        if let edge = closed.edge, closed.dockRelation != .none {
+            return expansion(from: closed, on: edge, cardMetrics: cardMetrics, area: area)
+        }
         let silhouette = closed.silhouette
-        // The outline without a flat side is the same on and off the Dock.
-        let cardMetrics = closed.isOnDock ? cardMetrics.onDock : cardMetrics
-        let bounds = area.bounds(for: silhouette)
+        let bounds = area.bounds
         let placed = expansion(
             silhouette: silhouette,
             pill: closed.bodyFrame,
@@ -693,6 +914,44 @@ enum NotchPlacementGeometry {
         )
         let fitted = clamp(total, to: below)
         return expansion(cardBody: CGRect(origin: fitted.origin, size: size), silhouette: .island, growth: .down, ear: 0)
+    }
+
+    /// Places the card of a pill at the edge the Dock is on. The hardware notch is never near.
+    private static func expansion(
+        from closed: NotchClosedPlacement, on edge: NotchEdge, cardMetrics: NotchSurfaceMetrics, area: NotchDisplayArea
+    ) -> NotchExpansion {
+        let silhouette = NotchSilhouette.notch(edge), pill = closed.bodyFrame
+        if closed.dockRelation == .onDock, fits(cardMetrics.onDock.outerSize(for: silhouette), on: edge, area: area) {
+            return expansion(
+                silhouette: silhouette, pill: pill, cardMetrics: cardMetrics.onDock,
+                bounds: dockRegion(edge, area: area)
+            )
+        }
+        if closed.dockRelation == .besideDock {
+            let length = edge.length(of: cardMetrics.outerSize(for: silhouette))
+            if let room = area.besideDock(length: length).first(where: {
+                $0.contains(CGPoint(x: closed.frame.midX, y: closed.frame.midY))
+            }) {
+                return expansion(silhouette: silhouette, pill: pill, cardMetrics: cardMetrics, bounds: room)
+            }
+        }
+        // No room for a flat side: a rounded card a little off the Dock, in the middle of a short one.
+        let region = regionOffDock(edge, area: area)
+        var start = pill
+        if closed.dockRelation != .besideDock, let middle = area.dockSpan?.center {
+            start = start.centered(at: middle, along: edge)
+            // At the sides the card opens downwards from the pill's top.
+            if edge.isVertical { start.origin.y = middle - cardMetrics.islandSize.height / 2 }
+        }
+        var card = expansion(silhouette: .island, pill: start, cardMetrics: cardMetrics, bounds: region)
+        // Its long side is next to the Dock whatever the pill's height is.
+        let gap = NotchDisplayArea.dockGap
+        switch edge {
+        case .left: card.hoverFrame = card.cardFrame.union(card.cardFrame.offsetBy(dx: -gap, dy: 0))
+        case .right: card.hoverFrame = card.cardFrame.union(card.cardFrame.offsetBy(dx: gap, dy: 0))
+        case .top, .bottom: card.hoverFrame = card.cardFrame.union(card.cardFrame.offsetBy(dx: 0, dy: gap))
+        }
+        return card
     }
 
     private static func expansion(
@@ -756,7 +1015,8 @@ enum NotchPlacementGeometry {
                 width: max(0, body.width - 2 * accessoryHorizontalInset),
                 height: accessoryHeight
             ),
-            sideEar: ear
+            sideEar: ear,
+            hoverFrame: body.insetBy(dx: 0, dy: -ear)
         )
     }
 
@@ -770,10 +1030,12 @@ enum NotchPlacementGeometry {
         cardMetrics: NotchSurfaceMetrics,
         area: NotchDisplayArea,
         physicalNotch: CGRect?,
-        windowMargin: CGSize
+        windowMargin: CGSize,
+        wasOffDock: Bool = false
     ) -> NotchWindowLayout? {
         guard let closed = closedPlacement(
-            record: record, mode: mode, metrics: closedMetrics, area: area, physicalNotch: physicalNotch
+            record: record, mode: mode, metrics: closedMetrics, area: area, physicalNotch: physicalNotch,
+            wasOffDock: wasOffDock
         ) else { return nil }
         let open = expansion(
             from: closed, cardMetrics: cardMetrics,
@@ -783,7 +1045,7 @@ enum NotchPlacementGeometry {
             closed: closed,
             open: open,
             windowFrame: windowFrame(pill: closed.frame, expansion: open, margin: windowMargin, displaySize: area.size),
-            dockOverlap: area.overlap(for: closed.silhouette)
+            dockOverlap: closed.isOnDock ? area.flatSideOverlap : 0
         )
     }
 
@@ -805,7 +1067,12 @@ enum NotchPlacementGeometry {
     ) -> CGRect {
         guard let closed else { return originFrame(displaySize: area.size, surfaceSize: openSize) }
         let pill = closed.frame
-        return isBelowDock ? pill : pill.insetBy(dx: -dropRegionPadding, dy: -dropRegionPadding).intersection(area.bounds)
+        if isBelowDock { return pill }
+        // Next to the Dock the pill can be lower than the Dock's line.
+        let room = area.besideDock(length: 0).first {
+            !area.bounds.contains(pill) && $0.insetBy(dx: -1, dy: -1).contains(pill)
+        }
+        return pill.insetBy(dx: -dropRegionPadding, dy: -dropRegionPadding).intersection(room ?? area.bounds)
     }
 
     /// One window frame for the closed and open states, so the window stays still while the card opens.
@@ -854,7 +1121,7 @@ enum NotchPlacementGeometry {
                 area: area, physicalNotch: physicalNotch
             ),
             windowFrame: dragWindowFrame(pill: placement.frame, windowSize: windowSize),
-            dockOverlap: area.overlap(for: placement.silhouette)
+            dockOverlap: placement.isOnDock ? area.flatSideOverlap : 0
         )
     }
 

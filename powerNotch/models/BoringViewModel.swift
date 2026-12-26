@@ -331,19 +331,19 @@ class BoringViewModel: NSObject, ObservableObject {
     }
 
     /// Follows the Dock after it moved, changed its size or was hidden.
-    func displayAreaDidChange() {
+    func displayAreaDidChange(animated: Bool = true) {
         guard notchState == .closed, !isDisappearing else { return }
         updateDisplayArea()
         // What the Dock does with its icons may have changed without moving the notch.
         updateDockLayer()
         // A glide on its way looks up the place once more when it ends.
         guard glideTask == nil else { return }
-        if hideOnClosed, drag == nil {
+        if hideOnClosed || !animated, drag == nil {
             apply(currentWindowLayout(), animated: false)
             return
         }
         guard drag == nil, !coordinator.isScreenLocked, windowLayout != nil,
-              !isSamePlace(windowLayout?.closed.frame, currentWindowLayout()?.closed.frame)
+              !isSamePlace(windowLayout?.closed, currentWindowLayout()?.closed)
         else {
             refreshPlacement()
             return
@@ -371,7 +371,8 @@ class BoringViewModel: NSObject, ObservableObject {
         }
         displayArea = NotchDisplayArea(
             size: screen.frame.size, visibleFrame: screen.localRect(fromGlobal: screen.visibleFrame),
-            dockHides: dockHides
+            dockHides: dockHides,
+            dockEnds: DockEndsObserver.shared.ends(onDisplay: uuid), tiles: DockObserver.shared.tiles
         )
     }
 
@@ -478,7 +479,8 @@ class BoringViewModel: NSObject, ObservableObject {
             cardMetrics: layoutMetrics.card,
             area: currentDisplayArea(on: screen),
             physicalNotch: screen.localPhysicalNotchRect,
-            windowMargin: movedWindowMargin
+            windowMargin: movedWindowMargin,
+            wasOffDock: windowLayout?.closed.dockRelation == .offDock
         )
     }
 
@@ -510,6 +512,7 @@ class BoringViewModel: NSObject, ObservableObject {
         refreshPlacement()
         isInMoveMode = true
         updateDockLayer()
+        DockEndsObserver.shared.refresh()
     }
 
     /// The closed notch at the origin, in display-local coordinates.
@@ -580,7 +583,8 @@ class BoringViewModel: NSObject, ObservableObject {
 
     private var startAnchor: NotchDragAnchor {
         guard let closed = windowLayout?.closed else { return .origin }
-        return closed.edge.map(NotchDragAnchor.edge) ?? .free
+        guard let edge = closed.edge else { return .free }
+        return closed.dockRelation == .besideDock ? .besideDock(edge) : .edge(edge)
     }
 
     /// In Notch mode, the edge place a floating pill would go to if it were released now.
@@ -614,8 +618,8 @@ class BoringViewModel: NSObject, ObservableObject {
         isDragging = false
         isInMoveMode = false
         updateDockLayer()
-        let current = windowLayout?.closed.frame
-        let target = currentWindowLayout()?.closed.frame
+        let current = windowLayout?.closed
+        let target = currentWindowLayout()?.closed
         if animated, wasDragged, notchState == .closed, !coordinator.isScreenLocked, !isSamePlace(current, target) {
             glideToStoredPlace()
         } else {
@@ -623,9 +627,10 @@ class BoringViewModel: NSObject, ObservableObject {
         }
     }
 
-    private func isSamePlace(_ a: CGRect?, _ b: CGRect?) -> Bool {
+    private func isSamePlace(_ a: NotchClosedPlacement?, _ b: NotchClosedPlacement?) -> Bool {
         guard let a, let b else { return a == nil && b == nil }
-        return abs(a.midX - b.midX) < 0.5 && abs(a.midY - b.midY) < 0.5
+        return abs(a.frame.midX - b.frame.midX) < 0.5 && abs(a.frame.midY - b.frame.midY) < 0.5
+            && a.silhouette == b.silhouette
     }
 
     /// The window's frame in global coordinates.
@@ -668,7 +673,7 @@ class BoringViewModel: NSObject, ObservableObject {
     func isMouseHovering(position: NSPoint = NSEvent.mouseLocation) -> Bool {
         if let layout = windowLayout, let screen = screenUUID.flatMap({ NSScreen.screen(withUUID: $0) }) {
             return NotchPlacementGeometry.isInsideHoverRegion(
-                screen.localPoint(fromGlobal: position), pill: layout.closed.frame, card: layout.open.cardFrame
+                screen.localPoint(fromGlobal: position), pill: layout.closed.frame, card: layout.open.hoverFrame
             )
         }
 
@@ -752,7 +757,7 @@ class BoringViewModel: NSObject, ObservableObject {
     private func followDockAfterClosing() {
         guard isMoved, glideTask == nil, !coordinator.isScreenLocked else { return }
         updateDisplayArea()
-        if isSamePlace(windowLayout?.closed.frame, currentWindowLayout()?.closed.frame) {
+        if isSamePlace(windowLayout?.closed, currentWindowLayout()?.closed) {
             refreshPlacement()
         } else {
             glideToStoredPlace(delay: NotchLyricMotion.closeFlightDuration)

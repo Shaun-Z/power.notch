@@ -16,7 +16,7 @@ private let card = NotchSurfaceMetrics(
 
 private func length(_ edge: NotchEdge) -> CGFloat { edge.length(of: display) }
 
-/// A display where the system keeps `thickness` free for the Dock.
+/// A display where the system keeps `thickness` free for a Dock as long as its edge. `DockSpanTests` has shorter ones.
 private func area(_ edge: NotchEdge, _ thickness: CGFloat, dockHides: Bool = false) -> NotchDisplayArea {
     var visible = CGRect(x: 0, y: 30, width: display.width, height: display.height - 30)
     switch edge {
@@ -26,7 +26,9 @@ private func area(_ edge: NotchEdge, _ thickness: CGFloat, dockHides: Bool = fal
     case .right: visible.size.width -= thickness
     default: visible.size.height -= thickness
     }
-    return NotchDisplayArea(size: display, visibleFrame: visible, dockHides: dockHides)
+    var area = NotchDisplayArea(size: display, visibleFrame: visible, dockHides: dockHides)
+    area.dockSpan = area.dockEdge.map { DockSpan(straight: 0...length($0)) }
+    return area
 }
 
 /// How far the outline is from the display's edge, and the part of the edge it covers.
@@ -124,13 +126,14 @@ private func closed(
 }
 
 @Test(arguments: dockEdges) func aPillPulledAlongTheDockStaysOnItsLine(edge: NotchEdge) throws {
-    // The Dock's ends are not known. Only the display's own ends stop the pill.
     let area = area(edge, 78), half = (edge.isVertical ? pill.islandSize.width : pill.islandSize.height) / 2
+    // Pulled further than this past the end of the Dock, the pill lets go.
+    let reach = edge.length(of: pill.onDock.outerSize(for: .notch(edge))) / 2 - 24
     let origin = NotchClosedPlacement(
         frame: Geometry.originFrame(displaySize: display, surfaceSize: pill.notchSize), silhouette: .notch(.top)
     )
-    let start = edge.isVertical ? CGFloat(200) : 0
-    for position in stride(from: length(edge), through: start, by: -10) {
+    let start = edge.isVertical ? CGFloat(200) : reach
+    for position in stride(from: length(edge) - reach, through: start, by: -10) {
         for depth in [0, 78 + half] {
             let update = Geometry.dragUpdate(
                 center: point(along: position, on: edge, depth: depth), previous: .edge(edge),

@@ -427,7 +427,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         previousScreens = NSScreen.screens
-        DockObserver.shared.onChange = { [weak self] in self?.dockDidChange() }
+        DockObserver.shared.onChange = { [weak self] in
+            self?.dockDidChange()
+            DockEndsObserver.shared.refresh()
+        }
+        DockEndsObserver.shared.onChange = { [weak self] animated in self?.dockDidChange(animated: animated) }
+        DockEndsObserver.shared.start()
     }
 
     func playWelcomeSound() {
@@ -446,9 +451,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    private func dockDidChange() {
+    private func dockDidChange(animated: Bool = true) {
+        DockEndsObserver.shared.placeDidChange()
         viewModels.values.forEach {
-            $0.displayAreaDidChange()
+            $0.displayAreaDidChange(animated: animated)
             // The Dock can change without moving the notch.
             updateDropRegion(of: $0)
         }
@@ -478,12 +484,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if !screensChanged {
             // The Dock changes the space it reserves with the same notification.
             dockDidChange()
+            DockEndsObserver.shared.refresh()
         } else {
             NotchMoveController.shared.end(animated: false)
             DispatchQueue.main.async { [weak self] in
                 self?.cleanupWindows()
                 self?.adjustWindowPosition()
                 self?.setupDragDetectors()
+                DockEndsObserver.shared.refresh()
             }
         }
     }

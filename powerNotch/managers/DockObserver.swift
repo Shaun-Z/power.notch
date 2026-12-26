@@ -14,15 +14,22 @@ final class DockObserver: NSObject {
     private(set) var magnifiedIconSize: CGFloat?
     /// The Dock's edge. Missing until the user has chosen one.
     private(set) var preferredEdge: NotchEdge?
+    /// What is always in the Dock, or `nil` when that cannot be read.
+    private(set) var tiles: DockTiles?
 
     private static let domain = "com.apple.dock"
     private static let autohideKey = "autohide", magnificationKey = "magnification"
     private static let iconSizeKey = "largesize", orientationKey = "orientation"
+    private static let tileSizeKey = "tilesize", appsKey = "persistent-apps", othersKey = "persistent-others"
+    private static let onlyRunningAppsKey = "static-only"
     private let dockDefaults = UserDefaults(suiteName: domain)
 
     private override init() {
         super.init()
-        for key in [Self.autohideKey, Self.magnificationKey, Self.iconSizeKey, Self.orientationKey] {
+        for key in [
+            Self.autohideKey, Self.magnificationKey, Self.iconSizeKey, Self.orientationKey,
+            Self.tileSizeKey, Self.appsKey, Self.othersKey, Self.onlyRunningAppsKey,
+        ] {
             dockDefaults?.addObserver(self, forKeyPath: key, options: [], context: nil)
         }
         read()
@@ -40,7 +47,7 @@ final class DockObserver: NSObject {
     /// - Returns: whether anything is different now.
     @discardableResult
     func read() -> Bool {
-        let old = (hidesAutomatically, magnifiedIconSize, preferredEdge)
+        let old = (hidesAutomatically, magnifiedIconSize, preferredEdge, tiles)
         hidesAutomatically = dockDefaults?.bool(forKey: Self.autohideKey) ?? false
         // A Dock that never enlarged its icons has no value for it. Without any values, assume that it does.
         let isMagnified = dockDefaults?.object(forKey: Self.magnificationKey) != nil
@@ -56,6 +63,16 @@ final class DockObserver: NSObject {
         case "right": .right
         default: nil
         }
-        return old != (hidesAutomatically, magnifiedIconSize, preferredEdge)
+        // Such a Dock leaves out the apps the user keeps in it while they are not running.
+        tiles = dockDefaults?.bool(forKey: Self.onlyRunningAppsKey) == true ? nil : DockTiles(
+            apps: tileKinds(Self.appsKey), others: tileKinds(Self.othersKey),
+            preferredIconSize: (dockDefaults?.object(forKey: Self.tileSizeKey) as? NSNumber).map { CGFloat($0.doubleValue) }
+        )
+        return old != (hidesAutomatically, magnifiedIconSize, preferredEdge, tiles)
+    }
+
+    /// Only what kind of tile each one is.
+    private func tileKinds(_ key: String) -> [String?]? {
+        (dockDefaults?.array(forKey: key) as? [[String: Any]])?.map { $0["tile-type"] as? String }
     }
 }

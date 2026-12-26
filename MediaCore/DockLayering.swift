@@ -32,8 +32,24 @@ enum DockLayering {
     /// Below the Dock the menu bar would cover the notch as well.
     private static func coversMenuBar(_ pill: CGRect, height: CGFloat) -> Bool { pill.minY <= 0 || pill.minY < height }
 
-    /// Where a Dock that enlarges the icons under the pointer can be, in display-local coordinates. It may be
+    /// Where the pointer enlarges the Dock's icons, and where such icons can be. Without the Dock's ends that is
     /// anywhere along its edge.
+    static func magnificationZones(
+        area: NotchDisplayArea, edge: NotchEdge, iconSize: CGFloat
+    ) -> (dock: CGRect, icons: CGRect) {
+        let iconSize = iconSize.isFinite && iconSize > 0 ? iconSize : largestIcon
+        let ends = area.dockSpan?.dock
+        return (
+            area.strip(on: edge, depth: area.insets[edge], range: ends),
+            // Enlarged icons make the Dock longer as well.
+            area.strip(
+                on: edge, depth: max(area.insets[edge], iconSize + iconMargin),
+                range: ends.map { $0.lowerBound - iconSize...$0.upperBound + iconSize }
+            )
+        )
+    }
+
+    /// Where a Dock that enlarges the icons under the pointer can be, in display-local coordinates.
     struct Magnification: Equatable, Sendable {
         /// The pointer enlarges the icons once it is here.
         var dock: CGRect
@@ -43,9 +59,7 @@ enum DockLayering {
         /// `nil` when no icon can reach the closed notch, or when the notch has to stay where it is.
         init?(pill: CGRect, area: NotchDisplayArea, iconSize: CGFloat, menuBarHeight: CGFloat) {
             guard let edge = area.dockEdge, !coversMenuBar(pill, height: menuBarHeight) else { return nil }
-            let iconSize = iconSize.isFinite && iconSize > 0 ? iconSize : largestIcon
-            dock = area.strip(on: edge, depth: area.insets[edge])
-            icons = area.strip(on: edge, depth: max(area.insets[edge], iconSize + iconMargin))
+            (dock, icons) = DockLayering.magnificationZones(area: area, edge: edge, iconSize: iconSize)
             guard icons.intersects(pill) else { return nil }
         }
 

@@ -25,8 +25,11 @@ private func contains(_ outer: CGRect, _ inner: CGRect) -> Bool {
     outer.insetBy(dx: -0.01, dy: -0.01).contains(inner)
 }
 
+/// A Dock here is as long as its edge. `DockSpanTests` has shorter ones.
 private func area(_ size: CGSize = external, insets: NotchEdgeInsets = .init()) -> NotchDisplayArea {
-    NotchDisplayArea(size: size, insets: insets)
+    var area = NotchDisplayArea(size: size, insets: insets)
+    area.dockSpan = area.dockEdge.map { DockSpan(straight: 0...$0.length(of: size)) }
+    return area
 }
 
 private func origin(_ size: CGSize = external, mode: NotchDisplayMode = .auto) -> NotchClosedPlacement {
@@ -120,9 +123,11 @@ private func legacy(_ override: Bool?, _ all: Bool?, tuned: Bool, physical: Bool
 // MARK: Dock
 
 private func dockArea(_ size: CGSize = external, bottom: CGFloat = 0, left: CGFloat = 0, right: CGFloat = 0) -> NotchDisplayArea {
-    NotchDisplayArea(size: size, visibleFrame: CGRect(
+    var area = NotchDisplayArea(size: size, visibleFrame: CGRect(
         x: left, y: 30, width: size.width - left - right, height: size.height - 30 - bottom
     ))
+    area.dockSpan = area.dockEdge.map { DockSpan(straight: 0...$0.length(of: size)) }
+    return area
 }
 
 @Test func theDockLineComesFromTheVisibleFrame() {
@@ -444,7 +449,8 @@ private func dockArea(_ size: CGSize = external, bottom: CGFloat = 0, left: CGFl
             update, mode: mode, metrics: pillMetrics, area: area(builtIn), physicalNotch: builtInNotch
         )
         #expect(record == NotchPlacementRecord(
-            frame: preview.frame, attachedEdge: preview.edge, displaySize: builtIn
+            frame: preview.frame, attachedEdge: preview.edge,
+            isAtDisplayEdge: preview.edge == .top ? nil : true, displaySize: builtIn
         ))
     }
 }
