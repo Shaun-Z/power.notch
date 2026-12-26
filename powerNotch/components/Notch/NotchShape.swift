@@ -509,8 +509,6 @@ struct NotchCardSurface: AnimatableModifier {
     var dockFade: CGFloat = 0
     /// Where that begins, measured from the flat side.
     var dockFadeStart: CGFloat = 0
-    /// The music light goes on around the Dock from where the ears end.
-    var meetsDockLight = false
     /// How much of the band the glass may paint around the outline has to be left out.
     var glassOverhang = EdgeInsets()
 
@@ -611,8 +609,7 @@ struct NotchCardSurface: AnimatableModifier {
                         outwardMusicGlow: (physicalNotchSize?.height ?? 0) > 0,
                         themeColor: themeColor,
                         edge: edge,
-                        dockTuck: dockTuck,
-                        meetsDockLight: meetsDockLight
+                        dockTuck: dockTuck
                     )
                 }
                 if showsMoveOutline && isVisible {
@@ -975,8 +972,6 @@ struct NotchLiquidGlassRim: View {
     var edge: NotchEdge = .top
     /// As `tuck` in `NotchShape`. The outline and the Dock's are one then, without the flat side.
     var dockTuck: CGFloat = 0
-    /// As in `NotchCardSurface`.
-    var meetsDockLight = false
 
     private let haloBleed: CGFloat = 18
     private let glassRimBleed: CGFloat = 6
@@ -1100,7 +1095,7 @@ struct NotchLiquidGlassRim: View {
         }
     }
 
-    struct ThemeRimPalette: Equatable {
+    private struct ThemeRimPalette: Equatable {
         let primary: Color
         let harmonic: Color
         let highlight: Color
@@ -1275,9 +1270,7 @@ struct NotchLiquidGlassRim: View {
 
                         specularEdge.clipShape(clipNotchShape)
                     }
-                    .mask {
-                        if meetsDockLight { Color.white } else { topEdgeFadeMask }
-                    }
+                    .mask { topEdgeFadeMask }
                 }
             }
             .animation(.easeInOut(duration: 0.32)) { view in
@@ -1400,14 +1393,12 @@ struct NotchLiquidGlassRim: View {
         )
     }
 
-    struct SpectrumLightField: NSViewRepresentable {
+    private struct SpectrumLightField: NSViewRepresentable {
         let palette: ThemeRimPalette
         let isCaustic: Bool
         let isPlaying: Bool
         let topPresence: CGFloat
         let bleed: CGFloat
-        /// The part of the view that the light is laid out in, or `nil` for all of it. It goes on around it.
-        var field: CGRect?
 
         func makeNSView(context: Context) -> SpectrumLightView {
             SpectrumLightView()
@@ -1416,12 +1407,12 @@ struct NotchLiquidGlassRim: View {
         func updateNSView(_ view: SpectrumLightView, context: Context) {
             view.configure(
                 palette: palette, isCaustic: isCaustic, isPlaying: isPlaying,
-                topPresence: topPresence, bleed: bleed, field: field
+                topPresence: topPresence, bleed: bleed
             )
         }
     }
 
-    final class SpectrumLightView: NSView {
+    private final class SpectrumLightView: NSView {
         private struct Wave {
             let center: CGPoint
             let opacity: Double
@@ -1486,7 +1477,6 @@ struct NotchLiquidGlassRim: View {
         private var isCaustic = false
         private var isPlaying = false
         private var bleed: CGFloat = 0
-        private var field: CGRect?
 
         override var isFlipped: Bool { true }
 
@@ -1517,7 +1507,7 @@ struct NotchLiquidGlassRim: View {
 
         func configure(
             palette: ThemeRimPalette, isCaustic: Bool, isPlaying: Bool,
-            topPresence: CGFloat, bleed: CGFloat, field: CGRect?
+            topPresence: CGFloat, bleed: CGFloat
         ) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -1529,9 +1519,8 @@ struct NotchLiquidGlassRim: View {
                 if restart && self.isPlaying && isPlaying { startAnimation() }
             }
             if top.opacity != Float(topPresence) { top.opacity = Float(topPresence) }
-            if self.bleed != bleed || self.field != field {
+            if self.bleed != bleed {
                 self.bleed = bleed
-                self.field = field
                 needsLayout = true
             }
             if self.isPlaying != isPlaying {
@@ -1548,25 +1537,13 @@ struct NotchLiquidGlassRim: View {
         override func layout() {
             super.layout()
             guard bounds.width > 0, bounds.height > 0 else { return }
-            let area = field ?? bounds
-            guard area.width > 0, area.height > 0 else { return }
-            let width = area.width
-            let height = area.height
+            let width = bounds.width
+            let height = bounds.height
             let diameter = 2 * max(width, height)
             let bottomY = max(0.45, (height - bleed) / height)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            unit.position = area.origin
             unit.setAffineTransform(CGAffineTransform(scaleX: width, y: height))
-            // The colors at both ends of the gradient go on outside the field. A square keeps its direction.
-            let margin = field == nil ? 0 : max(
-                (area.minX - bounds.minX) / width, (bounds.maxX - area.maxX) / width,
-                (area.minY - bounds.minY) / height, (bounds.maxY - area.maxY) / height, 0
-            )
-            let side = 1 + 2 * margin
-            base.frame = CGRect(x: -margin, y: -margin, width: side, height: side)
-            base.startPoint = CGPoint(x: margin / side, y: margin / side)
-            base.endPoint = CGPoint(x: (1 + margin) / side, y: (1 + margin) / side)
             bottom.setAffineTransform(CGAffineTransform(scaleX: 1, y: bottomY))
             for (index, wave) in waves.enumerated() {
                 let yScale = index < 4 ? bottomY : 1

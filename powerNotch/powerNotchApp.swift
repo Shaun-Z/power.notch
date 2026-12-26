@@ -110,7 +110,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.currentView = .home
         closeNotchTask?.cancel()
         NotchMoveController.shared.end(animated: false)
-        DockGlowController.shared.remove()
         viewModels.values.forEach {
             $0.close()
             $0.refreshPlacement()
@@ -164,7 +163,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func removeWindow(forUUID uuid: String) {
         if let viewModel = viewModels[uuid] { NotchMoveController.shared.cancel(for: viewModel) }
-        DockGlowController.shared.remove(on: uuid)
         DockObserver.shared.follow(on: uuid, false)
         if let window = windows.removeValue(forKey: uuid) {
             window.close()
