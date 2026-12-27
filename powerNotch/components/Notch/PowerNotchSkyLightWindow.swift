@@ -58,7 +58,7 @@ class PowerNotchSkyLightWindow: NSPanel {
         titlebarAppearsTransparent = true
         backgroundColor = .clear
         isMovable = false
-        level = .mainMenu + 3
+        level = NotchDockLayer.normalLevel
         hasShadow = false
         isReleasedWhenClosed = false
         

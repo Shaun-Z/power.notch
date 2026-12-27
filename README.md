@@ -88,14 +88,16 @@ Say hello to **powerNotch** — it turns your Mac's notch, or a Dynamic Island o
 
 - **Music Live Activity & Visualizer** — Dynamic playback controls and audio visualizer right in the notch (Apple Music, Spotify, YouTube Music, and system Now Playing). On macOS 27.3 and later, where the menu bar shows Now Playing with album art and a waveform, the closed notch leaves those out and keeps the lyrics; it shows them again in full screen when the menu bar is hidden, or when Now Playing is turned off in System Settings. Turn this off in **Settings → Media**.
 - **NetEase Cloud Music** — Playback controls, track information, artwork, and synchronized lyrics for the native macOS client (experimental).
-- **Closed-Notch Real-Time Lyrics** — Displays synchronized lyrics below the closed notch on notched screens, or inside the collapsed Dynamic Island on other screens, with multi-source fallback (LRCLIB, NetEase, LewdHuTao, lyrics.ovh), adapted from [lycrics_notch](https://github.com/Dreammmmix/lycrics_notch).
+- **Closed-Notch Real-Time Lyrics** — Displays synchronized lyrics below the closed notch on notched screens, or inside the collapsed notch or Dynamic Island on other screens, with multi-source fallback (LRCLIB, NetEase, LewdHuTao, lyrics.ovh), adapted from [lycrics_notch](https://github.com/Dreammmmix/lycrics_notch).
 - **Calendar & Reminders Integration** — Quick overview of upcoming events and reminders.
 - **File Shelf with AirDrop Support** — Drag and drop files into the notch for temporary holding and quick sharing.
 - **System HUD Replacements** — Sleek inline notch HUDs for volume, display brightness, and keyboard backlight.
 - **Battery & Charging Indicator** — Live charging status and percentage indicator.
 - **Mirror (Webcam)** — Quick camera preview directly from the notch.
-- **Gestures** — With hover-to-open turned off, swipe down on the notch with two fingers to open it and up to close it, at an adjustable sensitivity (beta).
-- **Liquid Glass & Dynamic Island** — Per-display Notch/Dynamic Island modes, Follow system/Light/Dark/Custom glass colors, and an app-specific opacity control. Native Liquid Glass requires macOS 26 or later; earlier versions use a blur material fallback.
+- **Gestures** — Swipe down on the notch with two fingers to open it and up to close it, at an adjustable sensitivity (beta).
+- **Move It Anywhere** — Right-click the notch or Dynamic Island, choose **Move** and drag it to any place on its display. Each display remembers its own position; **Return to Original Position** brings it back to the top center.
+- **Liquid Glass & Dynamic Island** — Per-display Auto/Dynamic Island/Notch shapes; Auto is a notch at a screen edge and a Dynamic Island anywhere else, Follow system/Light/Dark/Custom glass colors, and an app-specific opacity control. Native Liquid Glass requires macOS 26 or later; earlier versions use a blur material fallback.
+- **Edge Light** — A moving light along the edge of the notch and Dynamic Island while media is playing, in your Media color. One switch turns it off.
 - **Physical Notch Blending** — A black collapsed surface and soft shading blend the expanded glass card into your Mac's physical notch.
 - **AI Usage & Desktop Widgets** — Limits, balances and usage trends for OpenAI Codex, Claude Code, Antigravity, GitHub Copilot, Cursor, OpenCode, Xiaomi MiMo, OpenRouter, DeepSeek, z.ai/GLM, and Kimi/Moonshot, in the notch and in desktop widgets, including trends pulled from your other machines over SSH. Optional and off in the notch by default; see [AI Usage](#ai-usage).
 - **Developer Options** — Unlock animation speed controls and per-display Dynamic Island position and height adjustments by clicking the version number five times in About.
@@ -131,7 +133,7 @@ Download the latest `.dmg` from the [Releases](https://github.com/Shaun-Z/power.
 ## Usage
 
 - Launch **powerNotch** to activate the notch experience.
-- Hover over or click the notch to expand controls, calendar, and shelf.
+- Click the notch to expand controls, calendar, and shelf.
 - Use the menu bar icon to open Settings and customize appearance, media controllers, lyrics, HUDs, and gestures.
 
 ### AI Usage
@@ -151,11 +153,12 @@ These defaults apply to a fresh configuration; existing saved preferences are pr
 
 | Setting | Default |
 | --- | --- |
-| Displays | Enabled on all connected displays; Notch on screens with a physical notch, Dynamic Island on other screens |
+| Displays | Enabled on all connected displays; Auto, which shows a notch at screen edges and a Dynamic Island elsewhere |
 | Remember last tab | Off |
 | Use Liquid Glass | On |
 | Color | Follow system |
 | Opacity | 95% |
+| Show edge light | On |
 | Media color | Match album art |
 | Mirror | Off |
 | Battery indicator, power status notifications, battery percentage, power status icons | All off |
@@ -163,7 +166,7 @@ These defaults apply to a fresh configuration; existing saved preferences are pr
 | AI Usage notch tab | Off |
 | Developer options | Hidden |
 
-Change each display's **Notch / Dynamic Island / Off** mode in **Settings → General**.
+Change each display's **Off / Auto / Dynamic Island / Notch** shape in **Settings → Appearance**.
 
 ### NetEase Cloud Music
 
@@ -183,6 +186,10 @@ Open **Settings → Appearance → Liquid Glass**:
 
 Native Liquid Glass requires macOS 26 or later; earlier versions adjust a fallback blur layer. Dark and Custom retain a tint as material intensity changes, so 0% does not mean a completely invisible card. On a display with a physical notch, the collapsed surface stays black. The expanded card uses a compact, static ink blend attached to the top edge; top-edge reflections are suppressed on notched displays.
 
+### Edge light
+
+**Settings → Appearance → Edge Light → Show edge light** controls the moving light along the edge of the notch and Dynamic Island on every display. It appears while media is playing and fades out when playback stops. It does not depend on AI Usage, the music live activity or Liquid Glass, and takes its color from **Media color**.
+
 ### Developer options
 
 Open **Settings → About** and click the **Version** row **five times in quick succession** to reveal **Developer options** in the sidebar. The unlock and control values persist between launches.
@@ -194,7 +201,7 @@ Open **Settings → About** and click the **Version** row **five times in quick 
 | **Total height** | Adjust each enabled display's collapsed Dynamic Island height from **14 to 48 pt**, in **0.5 pt** steps. **Auto** restores the automatic height; **Reset** restores both position and height for that display. |
 | **Show developer options** | Turn off to hide the tab; click the Version row five times to reveal it again. |
 
-Per-display position and height overrides take effect on displays set to **Dynamic Island** in General. Animation speed applies to the shared card, artwork, and lyric motion rather than every animation in the app.
+Per-display position and height overrides take effect on displays set to **Dynamic Island** in Appearance. Animation speed applies to the shared card, artwork, and lyric motion rather than every animation in the app.
 
 ## Building from source
 

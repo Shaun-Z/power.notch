@@ -1,6 +1,6 @@
 # macOS Live Activities follow-up
 
-Notes for maintainers on how powerNotch adapts to the Now Playing Live Activity that macOS 27.3 shows in the menu bar. Go through the checklist below after every macOS 27.x release or beta. Start by recording `sw_vers` (version and build) and `xcodebuild -version`.
+Notes for maintainers on how powerNotch adapts to the Now Playing Live Activity that macOS 27.3 shows in the menu bar. Go through the checklist below after every macOS 27.x release or beta. Start by recording `sw_vers` (version and build) and `xcodebuild -version`. How a moved notch joins the Dock is covered under [Dock integration](#dock-integration).
 
 Evidence tags: **[Apple]** Apple documentation (see [Apple sources](#apple-sources)), **[measured]** observed on macOS 27.3.1 (26C91) with Xcode 27.3, **[inference]** reasoned from observations, with a confidence level. Items marked *unknown* have not been established. Only [Apple] and [measured] facts back the current behavior.
 
@@ -39,6 +39,47 @@ Baselines are macOS 27.3.1 (26C91) unless noted.
 | T11 | System components and settings link | Created by `mediaremoteagent`, drawn by `/System/Library/CoreServices/MediaRemoteUIService.app` (`LSMinimumSystemVersion` 27.3), hosted by `MenuBarAgent`, managed by `liveactivitiesd` [measured]. `x-apple.systempreferences:com.apple.ControlCenter-Settings.extension?LiveActivities` opens the Live Activities section [measured]; powerNotch's settings button uses it. | `ps` for the processes, `plutil -p` the app's `Info.plist`, `open` the link. | Link no longer lands on Live Activities → update the settings button. Components change → recheck T2 and T7. |
 | T12 | Basic behavior and version check | Collapsed capsule shows artwork and a live waveform only, no text, about 58×24 pt, on every screen's menu bar; hides about 5–6 s after pausing (the activity stays) and reappears within 0.5 s of resuming; hides with the menu bar in full screen [measured]. `#available(macOS 27.3, *)` and `ProcessInfo` report the real version in binaries linked against SDK 15.5, 26.0 and 26.6 [measured]. | Screenshot the menu bar while playing and pausing. Build a small probe with the CI Xcode that prints both version checks. | Text in the collapsed capsule → reassess what to hide. Different hide timing → recheck the paused behavior. Wrong version reported → read `sysctl kern.osproductversion`. |
 | T13 | Privacy indicator (separate topic) | powerNotch appears in the privacy indicator that macOS 27.3 adds to the menu bar [measured; Apple release notes]. Which access triggers it is *unknown*. | Click the privacy indicator and look for powerNotch; read the Privacy & Security section of the release notes. | Decision to address it, or Apple changing the indicator rules → separate task. |
+
+## Dock integration
+
+A separate topic: a moved notch can rest on the inner edge of the Dock. Go through this list after every macOS update as well.
+
+powerNotch uses no private calls to locate the Dock:
+
+- **Inner edge**: the public `NSScreen.visibleFrame`. Less than 16 pt of space counts as no Dock.
+- **Ends**: with Accessibility access that the user has already granted, `powerNotch/managers/DockEndsObserver.swift` reads the rect of the Dock's icon list. It never asks for access. Without access, or when a reading fails its checks, `MediaCore/DockSpan.swift` works out a length the Dock has at least from the Dock's preferences.
+- **No Dock**: with auto-hide on, or while the display shows a full-screen Space, the notch rests on the screen edge instead.
+
+The outline that joins the Dock stays within the Dock's ends. Where it does not fit, the notch turns into a rounded shape 6 pt off the Dock.
+
+Baselines are macOS 27.3.1 (26C91) unless noted. **[hosted]** means observed once on GitHub-hosted virtual machines (15.8.3, 26.7.3, 27.0.1). The other tags are the same as above. D7 and D8 also rest on weaker evidence, so each has a fallback.
+
+| # | Item | Baseline | How to check | What triggers a change |
+|---|---|---|---|---|
+| D1 | Inner edge from `visibleFrame` | The visible panel starts 0.7–2 pt further towards the screen edge than the `visibleFrame` line, at the bottom, left and right [measured]. About 2 pt at the bottom on the three older systems [hosted]. The flat side is pushed 3 pt past the line to cover this. | Print the insets with the command below, then screenshot the notch resting on each edge. *Changes Dock settings — restore afterwards.* | A gap or a bright line between the notch and the Dock → adjust `NotchDisplayArea.dockOverlap` (3 pt) or `dockTuck` (2 pt, where the ears end). |
+| D2 | Following the Dock | `didChangeScreenParameters` arrives when the Dock changes edge or thickness, or when auto-hide is toggled. While the Dock is being resized it publishes nothing until the change ends [measured]. | Change the edge, drag the size slider and release it, toggle auto-hide. *Changes Dock settings — restore afterwards.* | The notch stays misplaced after the Dock settles → check whether the notification still arrives. |
+| D3 | Seam material and gradient | The Dock is Liquid Glass. The notch's dark tint fades to nothing at the Dock's edge, which hides the seam in dark appearance [measured in a prototype]. On macOS 27 light glass follows the Dock's light appearance; on 26 it does not, because the 26.7.3 Dock is clearly darker than the 27.0.1 one [hosted]. | Screenshot the seam in light and dark appearance, over a light and a dark background. | A visible step in brightness → retune the gradient in `DockSeam`. |
+| D4 | Window levels | The Dock is at level 20. The notch is normally at 27, above it, and drops to 19 to go behind it. At 19, macOS assigns clicks in the overlap to the Dock [measured by hit testing, without real clicks]. | Turn on magnification, move the pointer along the icons under the notch and click one. | Icons are covered or do not respond → review `NotchDockLayer`. |
+| D5 | Auto-hide | With auto-hide on, the notch rests on the screen edge and stays behind the Dock. A window at level 19 or 27 on that edge does not stop the pointer from revealing the Dock [hosted, bottom edge]. Third-party reports on macOS 27 say `visibleFrame` can keep space for a hidden Dock, so that space is ignored while auto-hide is on. | Turn on auto-hide, then reveal and dismiss the Dock a few times over the notch. *Changes Dock settings — restore afterwards.* | The Dock no longer appears, slides behind the notch, or the notch moves → review `DockLayering`. |
+| D6 | Dock preferences | `autohide`, `magnification`, `largesize`, `orientation`, `tilesize`, `persistent-apps`, `persistent-others` and `static-only` in the `com.apple.dock` domain can be read without permission [measured]. Apple does not document them as an interface. D4, D5 and D8 depend on them. Of the two lists, powerNotch keeps only the kind of each tile. | `defaults read com.apple.dock <key>` before and after changing each setting. A key can be missing until its setting is first changed. | A key is renamed, removed or changes type → update `DockObserver`. |
+| D7 | Exact ends through Accessibility | The Dock's process has an `AXList` child. The app read it with access once: the rect was exactly centered and passed every check [measured, bottom Dock]. A notch moved to either end lined up with the visible Dock [checked by eye, not in pixels]. Apple does not document this structure. Left and right Docks: *unknown*. A rect that is off the Dock's edge by more than 12 pt or off its center by more than 4 pt is not used. | With Accessibility access, look at `/usr/bin/log show --last 5m --predicate 'subsystem == "com.powernotch.app" AND category == "dock-ends"'`: `problem=none` and `ends=` with the Dock's ends. Then move the notch along the Dock to both ends. | `problem=` names another reason all the time, or the notch sticks out → review `DockListReader` and `DockRect`. |
+| D8 | Minimum length without access | Finder, the Trash and the kept tiles (spacers count half) times the icon size, which is `tilesize` or the Dock's thickness ÷ 1.5, whichever is smaller. The Dock is centered on its edge, and its corner radius is about 0.3 of its thickness [measured on one Mac]. The real Dock is longer than this: 1274 pt against 728 pt in the one comparison [measured]; that this always holds is an [inference], medium-high confidence. When the Dock shows only running apps (hidden preference `static-only`) no length is known. | Without access, move the notch along the Dock to both ends, with small and large icons. *Changes Dock settings — restore afterwards.* | The notch sticks out past the Dock → review `DockTiles` and `DockSpan.cornerRatio`. |
+| D9 | Full screen | `visibleFrame` keeps the Dock's space during full screen, and `didChangeScreenParameters` does not arrive. `activeSpaceDidChange` arrives about 0.3–0.8 s after the switch begins; the state of the Space is up to date by then [measured on one display, bottom Dock]. | Set "Full screen behavior" to "Never hide", rest the notch on the Dock and switch to a full-screen app and back. | The notch floats at the height of the missing Dock → check `FullscreenMediaDetector.anyFullscreenStatus`. `visibleFrame` starts to give the space back → the rule can go. |
+
+**Known limits**
+
+- Without Accessibility access the notch only joins the middle part of the Dock and comes off before the Dock ends.
+- Granting or revoking access takes effect at the next occasion to read the ends, for example when an app opens or quits, unless "Replace system HUD" is on.
+- Minimizing a window changes the Dock's length without such an occasion, so the ends can be off for a while.
+- When entering full screen the notch stays at the Dock's height for a moment. When leaving, the Dock appears first (D9).
+
+**Not verified.** Exact ends of a Dock at the left or right, more than one display, and the look on macOS 15 and 26, which was never checked on a real Mac.
+
+This prints the space each side of the primary display loses to the Dock and the menu bar:
+
+```sh
+swift -e 'import AppKit; let s = NSScreen.screens[0], f = s.frame, v = s.visibleFrame; print("bottom", v.minY - f.minY, "left", v.minX - f.minX, "right", f.maxX - v.maxX, "top", f.maxY - v.maxY)'
+```
 
 ## Apple sources
 

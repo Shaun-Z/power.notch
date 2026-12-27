@@ -16,6 +16,13 @@ enum NotchPlaybackPolicy {
         case .slider: return notchOpen ? sliderFrameInterval : nil
         }
     }
+
+    /// - Parameter isOn: the Edge Light setting.
+    static func showsEdgeLight(isOn: Bool, isPlaying: Bool, isVisible: Bool, isScreenLocked: Bool) -> Bool {
+        isOn && frameInterval(
+            isPlaying: isPlaying, isVisible: isVisible, isScreenLocked: isScreenLocked, notchOpen: false, feature: .rim
+        ) != nil
+    }
 }
 
 enum NotchLyricColor {

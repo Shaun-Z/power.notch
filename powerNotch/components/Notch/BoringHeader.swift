@@ -183,7 +183,7 @@ struct BoringHeader: View {
             .zIndex(2)
 
             if vm.notchState == .open {
-                let showSolidNotchSpacer = !liquidGlassNotch && (NSScreen.screen(withUUID: coordinator.selectedScreenUUID)?.safeAreaInsets.top ?? 0 > 0)
+                let showSolidNotchSpacer = !liquidGlassNotch && !vm.isMoved && (NSScreen.screen(withUUID: coordinator.selectedScreenUUID)?.safeAreaInsets.top ?? 0 > 0)
                 Rectangle()
                     .fill(showSolidNotchSpacer ? .black : .clear)
                     .frame(width: vm.closedNotchSize.width)

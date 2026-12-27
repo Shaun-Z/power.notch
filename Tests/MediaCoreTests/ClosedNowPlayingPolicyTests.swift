@@ -77,8 +77,6 @@ private func legacyDecision(_ input: Policy.Input) -> Policy.Decision {
         hasActiveLyrics: hasActiveLyrics,
         lyrics: inNotch ? .inNotch : (belowNotch ? .belowNotch : .none),
         showsAIUsageSummaryInCenter: summary,
-        // shouldShowFluidMusicRim
-        showsFluidMusicRim: input.aiUsageEnabled && input.musicLiveActivityEnabled && input.isPlaying,
         // MusicLiveActivity's right wing: AI Usage ring when AI Usage is on, otherwise the visualizer
         showsVisualizer: isShowingMusic && !input.aiUsageEnabled
     )
@@ -160,14 +158,13 @@ struct ClosedNowPlayingPolicyTests {
         }
     }
 
-    /// Lyrics, the fluid rim and the width of the lyric strip below a hardware notch stay as they were.
-    @Test func duplicatesKeepLyricsRimAndLyricStripWidth() {
+    /// Lyrics and the width of the lyric strip below a hardware notch stay as they were.
+    @Test func duplicatesKeepLyricsAndLyricStripWidth() {
         for input in duplicatedInputs(capsule: .present) {
             let decision = Policy.decide(input)
             let before = legacyDecision(input)
             #expect(decision.hasActiveLyrics == before.hasActiveLyrics, "\(describe(input))")
             #expect(decision.lyrics == before.lyrics, "\(describe(input))")
-            #expect(decision.showsFluidMusicRim == before.showsFluidMusicRim, "\(describe(input))")
             #expect(decision.isMusicActivityActive == before.isMusicActivityActive, "\(describe(input))")
         }
     }

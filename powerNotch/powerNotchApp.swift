@@ -109,7 +109,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.isScreenLocked = true
         coordinator.currentView = .home
         closeNotchTask?.cancel()
-        viewModels.values.forEach { $0.close() }
+        NotchMoveController.shared.end(animated: false)
+        viewModels.values.forEach {
+            $0.close()
+            $0.refreshPlacement()
+        }
         WebcamManager.shared.stopSession()
         SettingsWindowController.shared.closeWindow()
         cleanupDragDetectors()
@@ -124,6 +128,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func onScreenUnlocked(_ notification: Notification) {
         isScreenLocked = false
         coordinator.isScreenLocked = false
+        viewModels.values.forEach { $0.refreshPlacement() }
         setupDragDetectors()
         if !Defaults[.showOnLockScreen] {
             adjustWindowPosition(changeAlpha: true)
@@ -157,6 +162,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func removeWindow(forUUID uuid: String) {
+        if let viewModel = viewModels[uuid] { NotchMoveController.shared.cancel(for: viewModel) }
         if let window = windows.removeValue(forKey: uuid) {
             window.close()
             NotchSpaceManager.shared.notchSpace.windows.remove(window)
@@ -199,18 +205,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupDragDetectorForScreen(_ screen: NSScreen) {
         guard let uuid = screen.displayUUID else { return }
         
-        let screenFrame = screen.frame
-        let notchHeight = openNotchSize.height
-        let notchWidth = openNotchSize.width
-        
-        // Create notch region at the top-center of the screen where an open notch would occupy
-        let notchRegion = CGRect(
-            x: screenFrame.midX - notchWidth / 2,
-            y: screenFrame.maxY - notchHeight,
-            width: notchWidth,
-            height: notchHeight
-        )
-        
+        // At the origin this is where an open notch would be; elsewhere it hugs the closed notch.
+        let notchRegion = viewModels[uuid]?.dropRegion(on: screen)
+            ?? screen.globalRect(fromLocal: NotchPlacementGeometry.dropRegion(
+                closed: nil, area: .init(size: screen.frame.size), openSize: openNotchSize
+            ))
+
         let detector = DragDetector(notchRegion: notchRegion)
         
         detector.onDragEntersNotchRegion = { [weak self] in
@@ -225,7 +225,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func handleDragEntersNotchRegion(onScreen screen: NSScreen) {
         guard !isScreenLocked else { return }
-        guard let uuid = screen.displayUUID, let viewModel = viewModels[uuid] else { return }
+        guard let uuid = screen.displayUUID, let viewModel = viewModels[uuid], !viewModel.isInMoveMode else { return }
         viewModel.open()
         coordinator.currentView = .shelf
     }
@@ -248,6 +248,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 .environmentObject(viewModel)
         )
 
+        viewModel.onWindowLayoutChange = { [weak self, weak window, weak viewModel] in
+            guard let self, let window, let viewModel,
+                  let uuid = viewModel.screenUUID,
+                  let screen = NSScreen.screen(withUUID: uuid)
+            else { return }
+            self.positionWindow(window, on: screen, with: viewModel)
+            self.dragDetectors[uuid]?.notchRegion = viewModel.dropRegion(on: screen)
+        }
+
+        let updateLevel = { [weak self, weak window, weak viewModel] in
+            guard let window, let viewModel else { return }
+            window.level = viewModel.isBelowDock ? NotchDockLayer.levelBelowDock : NotchDockLayer.normalLevel
+            self?.updateDropRegion(of: viewModel)
+        }
+        viewModel.onDockLayerChange = updateLevel
+        updateLevel()
+
         window.orderFrontRegardless()
         NotchSpaceManager.shared.notchSpace.windows.insert(window)
 
@@ -269,17 +286,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
-    private func positionWindow(_ window: NSWindow, on screen: NSScreen, changeAlpha: Bool = false) {
+    private func positionWindow(
+        _ window: NSWindow, on screen: NSScreen, with viewModel: BoringViewModel, changeAlpha: Bool = false
+    ) {
         if changeAlpha {
             window.alphaValue = 0
         }
 
-        let screenFrame = screen.frame
-        window.setFrameOrigin(
-            NSPoint(
-                x: screenFrame.origin.x + (screenFrame.width / 2) - window.frame.width / 2,
-                y: screenFrame.origin.y + screenFrame.height - window.frame.height
-            ))
+        window.setFrame(viewModel.windowFrame(on: screen), display: false)
         window.alphaValue = 1
     }
 
@@ -368,7 +382,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                         ?? self.viewModels.values.first
                 }
 
-                guard let viewModel = targetViewModel else { return }
+                guard let viewModel = targetViewModel, !viewModel.isInMoveMode else { return }
 
                 self.closeNotchTask?.cancel()
                 self.closeNotchTask = nil
@@ -413,6 +427,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         previousScreens = NSScreen.screens
+        DockObserver.shared.onChange = { [weak self] in
+            self?.dockDidChange()
+            DockEndsObserver.shared.refresh()
+        }
+        DockEndsObserver.shared.onChange = { [weak self] animated in self?.dockDidChange(animated: animated) }
+        DockEndsObserver.shared.start()
     }
 
     func playWelcomeSound() {
@@ -431,22 +451,47 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    private func dockDidChange(animated: Bool = true) {
+        DockEndsObserver.shared.placeDidChange()
+        viewModels.values.forEach {
+            $0.displayAreaDidChange(animated: animated)
+            // The Dock can change without moving the notch.
+            updateDropRegion(of: $0)
+        }
+    }
+
+    private func updateDropRegion(of viewModel: BoringViewModel) {
+        guard let uuid = viewModel.screenUUID, let screen = NSScreen.screen(withUUID: uuid) else { return }
+        dragDetectors[uuid]?.notchRegion = viewModel.dropRegion(on: screen)
+    }
+
+    private func frames(of screens: [NSScreen]) -> [String: CGRect] {
+        Dictionary(screens.compactMap { screen in screen.displayUUID.map { ($0, screen.frame) } }) { first, _ in first }
+    }
+
     @objc func screenConfigurationDidChange() {
+        DockObserver.shared.read()
         let currentScreens = NSScreen.screens
 
         let screensChanged =
             currentScreens.count != previousScreens?.count
-            || Set(currentScreens.compactMap { $0.displayUUID })
-                != Set(previousScreens?.compactMap { $0.displayUUID } ?? [])
+            // By display, so that two displays of the same size trading places count as well.
+            || frames(of: currentScreens) != frames(of: previousScreens ?? [])
             || Set(currentScreens.map { $0.frame }) != Set(previousScreens?.map { $0.frame } ?? [])
 
         previousScreens = currentScreens
 
-        if screensChanged {
+        if !screensChanged {
+            // The Dock changes the space it reserves with the same notification.
+            dockDidChange()
+            DockEndsObserver.shared.refresh()
+        } else {
+            NotchMoveController.shared.end(animated: false)
             DispatchQueue.main.async { [weak self] in
                 self?.cleanupWindows()
                 self?.adjustWindowPosition()
                 self?.setupDragDetectors()
+                DockEndsObserver.shared.refresh()
             }
         }
     }
@@ -479,7 +524,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
             if let window = windows[uuid], let viewModel = viewModels[uuid] {
-                positionWindow(window, on: screen, changeAlpha: isNewWindow && changeAlpha)
+                viewModel.refreshPlacement()
+                positionWindow(window, on: screen, with: viewModel, changeAlpha: isNewWindow && changeAlpha)
+                dragDetectors[uuid]?.notchRegion = viewModel.dropRegion(on: screen)
 
                 if viewModel.notchState == .closed {
                     viewModel.close()
