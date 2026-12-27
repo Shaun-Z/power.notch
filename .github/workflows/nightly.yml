@@ -231,7 +231,19 @@ jobs:
           set -euo pipefail
           # The rolling tag is intentionally mutable: move it (or create it)
           # onto the commit this nightly was built from.
-          TAG_SHA="$(gh api "repos/${REPO}/git/ref/tags/${TAG}" --jq '.object.sha' 2>/dev/null || true)"
+          # Only a 404 means that it does not exist yet. gh prints the body of
+          # an error to stdout, so the output counts only when gh succeeded.
+          LOOKUP_ERROR="$RUNNER_TEMP/nightly-tag-error"
+          if TAG_SHA="$(gh api "repos/${REPO}/git/ref/tags/${TAG}" --jq '.object.sha' 2>"$LOOKUP_ERROR")"; then
+            [[ "$TAG_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+              echo "::error::Tag ${TAG} did not resolve to a 40-character SHA: '${TAG_SHA}'"; exit 1;
+            }
+          elif grep -q 'HTTP 404' "$LOOKUP_ERROR"; then
+            TAG_SHA=""
+          else
+            echo "::error::Could not look up tag ${TAG}: $(tr '\n' ' ' < "$LOOKUP_ERROR")"; exit 1
+          fi
+
           if [[ "$TAG_SHA" == "$SOURCE_SHA" ]]; then
             echo "Tag ${TAG} already points at ${SOURCE_SHA}."
           elif [[ -n "$TAG_SHA" ]]; then
@@ -303,9 +315,17 @@ jobs:
           }
 
           # Read the appcast from that head so intervening commits are never
-          # reverted by this update.
-          gh api "repos/${REPO}/contents/${APPCAST_PATH}?ref=${CURRENT_HEAD}" \
-            --jq '.content' | base64 --decode > current-appcast.xml
+          # reverted by this update. The first nightly finds no appcast there
+          # and adds it.
+          LOOKUP_ERROR="$RUNNER_TEMP/nightly-appcast-error"
+          if CURRENT_APPCAST="$(gh api "repos/${REPO}/contents/${APPCAST_PATH}?ref=${CURRENT_HEAD}" \
+            --jq '.content' 2>"$LOOKUP_ERROR")"; then
+            base64 --decode <<< "$CURRENT_APPCAST" > current-appcast.xml
+          elif grep -q 'HTTP 404' "$LOOKUP_ERROR"; then
+            : > current-appcast.xml
+          else
+            echo "::error::Could not read ${APPCAST_PATH} on ${BRANCH_NAME}: $(tr '\n' ' ' < "$LOOKUP_ERROR")"; exit 1
+          fi
           gh api "repos/${REPO}/contents/${PBXPROJ_PATH}?ref=${CURRENT_HEAD}" \
             --jq '.content' | base64 --decode > current-project.pbxproj
           cp current-project.pbxproj published-project.pbxproj
