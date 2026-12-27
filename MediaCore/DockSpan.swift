@@ -81,7 +81,8 @@ struct DockTiles: Equatable, Sendable {
 /// Checks a rect that is said to be the Dock's, in display-local coordinates.
 enum DockRect {
     enum Problem: String, Error, Sendable {
-        case unusable, offDisplay, wrongEdge, offLine, offCenter, tooShort
+        /// `hidden`: all or a part of the Dock is beyond its own edge. It is away or on its way.
+        case unusable, hidden, offDisplay, wrongEdge, offLine, offCenter, tooShort
     }
 
     static let lineTolerance: CGFloat = 12
@@ -97,7 +98,7 @@ enum DockRect {
               rect.width > 0, rect.height > 0
         else { return .failure(.unusable) }
         guard CGRect(origin: .zero, size: area.size).insetBy(dx: -1, dy: -1).contains(rect) else {
-            return .failure(.offDisplay)
+            return .failure(isBeyond(edge, rect, displaySize: area.size) ? .hidden : .offDisplay)
         }
         let length = edge.length(of: rect.size), depth = edge.isVertical ? rect.width : rect.height
         let gaps: [(edge: NotchEdge, gap: CGFloat)] = [
@@ -120,6 +121,19 @@ enum DockRect {
         guard length >= fewestIcons * icon else { return .failure(.tooShort) }
         return .success(ends)
     }
+
+    private static func isBeyond(_ edge: NotchEdge, _ rect: CGRect, displaySize: CGSize) -> Bool {
+        let ends = edge.isVertical ? rect.minY...rect.maxY : rect.minX...rect.maxX
+        guard ends.lowerBound >= -1, ends.upperBound <= edge.length(of: displaySize) + 1 else { return false }
+        // How far its two sides are past the edge.
+        let (outer, inner): (CGFloat, CGFloat) = switch edge {
+        case .bottom: (rect.maxY - displaySize.height, rect.minY - displaySize.height)
+        case .left: (-rect.minX, -rect.maxX)
+        case .right: (rect.maxX - displaySize.width, rect.minX - displaySize.width)
+        case .top: (0, 0)
+        }
+        return outer > 1 && inner <= lineTolerance
+    }
 }
 
 /// Decides which readings of the Dock's ends to believe. One series of readings follows every occasion on which
@@ -137,6 +151,8 @@ struct DockEndsTracker: Equatable, Sendable {
     static let grace: TimeInterval = 1
     private static let tolerance: CGFloat = 1
     private static let longestSeries = 4
+    /// How many readings a series waits for a hidden Dock, on top of the others.
+    private static let longestHiding = 10
 
     /// `nil` while the ends are not known.
     private(set) var ends: ClosedRange<CGFloat>?
@@ -150,6 +166,7 @@ struct DockEndsTracker: Equatable, Sendable {
     private var thickness: CGFloat = 0
     private var previous: Reading?
     private var count = 0
+    private var hiddenCount = 0
     private var hasRead = false
     private var doubtfulSince: TimeInterval?
 
@@ -171,6 +188,7 @@ struct DockEndsTracker: Equatable, Sendable {
     mutating func begin(now: TimeInterval) {
         previous = nil
         count = 0
+        hiddenCount = 0
         if doubtfulSince != nil { doubtfulSince = now }
     }
 
@@ -198,6 +216,15 @@ struct DockEndsTracker: Equatable, Sendable {
         return goesOn(now: now)
     }
 
+    mutating func take(_ reading: Result<ClosedRange<CGFloat>, DockRect.Problem>, now: TimeInterval) -> Bool {
+        guard case .failure(.hidden) = reading else { return take(try? reading.get(), now: now) }
+        // This says nothing about where the Dock ends once it is back.
+        previous = nil
+        hiddenCount += 1
+        forgetDoubtful(now: now)
+        return hiddenCount < Self.longestHiding
+    }
+
     /// The ends must not be used any more.
     mutating func forget() {
         ends = nil
@@ -205,8 +232,12 @@ struct DockEndsTracker: Equatable, Sendable {
     }
 
     private mutating func goesOn(now: TimeInterval) -> Bool {
-        if let doubtfulSince, now - doubtfulSince >= Self.grace { forget() }
+        forgetDoubtful(now: now)
         return count < Self.longestSeries
+    }
+
+    private mutating func forgetDoubtful(now: TimeInterval) {
+        if let doubtfulSince, now - doubtfulSince >= Self.grace { forget() }
     }
 
     private mutating func adopt(_ reading: ClosedRange<CGFloat>) {

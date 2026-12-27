@@ -379,6 +379,26 @@ private func isClose(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.01 }
     #expect(problem(elsewhere) == .wrongEdge)
 }
 
+@Test(arguments: dockEdges) func aDockBeyondItsOwnEdgeIsHidden(edge: NotchEdge) {
+    let area = area(edge), center = middle(edge)
+    /// `out` is how far the Dock has slid from its place, 5 points inside the edge.
+    func problem(out: CGFloat, length: CGFloat = 800, offCenter: CGFloat = 0) -> DockRect.Problem? {
+        let start = center + offCenter - length / 2
+        let rect = switch edge {
+        case .left: CGRect(x: 5 - out, y: start, width: 72, height: length)
+        case .right: CGRect(x: display.width - 77 + out, y: start, width: 72, height: length)
+        default: CGRect(x: start, y: display.height - 77 + out, width: length, height: 72)
+        }
+        if case .failure(let problem) = DockRect.ends(of: rect, in: area, tiles: nil) { return problem }
+        return nil
+    }
+    #expect(problem(out: 0) == nil && problem(out: 6) == nil)
+    for out in [CGFloat(7), 40, 77, 89] { #expect(problem(out: out) == .hidden) }
+    // This far away it is another display's, or no Dock at all.
+    #expect(problem(out: 90) == .offDisplay && problem(out: 1000) == .offDisplay)
+    #expect(problem(out: 40, length: 3000) == .offDisplay && problem(out: 40, offCenter: 900) == .offDisplay)
+}
+
 // MARK: - Which reading to believe
 
 private let place = DockEndsTracker.Place(display: "A", size: display, edge: .bottom)
@@ -454,6 +474,63 @@ private func take(
     #expect(tracker.ends == nil)
     take(200...1200, at: 30.5, by: &tracker, goesOn: false)
     #expect(tracker.ends == 200...1200)
+}
+
+/// The Dock of a 1408 × 970 display with its list of icons `y` points from the top.
+private func dockRect(y: CGFloat) -> CGRect { CGRect(x: 207, y: y, width: 994, height: 72) }
+
+/// Passes on what the Dock says, as `DockEndsObserver` does.
+private func takeRect(_ rect: CGRect, at now: TimeInterval, by tracker: inout DockEndsTracker) -> Bool {
+    tracker.take(DockRect.ends(of: rect, in: area(), tiles: nil), now: now)
+}
+
+/// As recorded on macOS 27.3.1: the Dock is hidden while the screen is locked, and the display had changed its size.
+@Test func endsAreFoundOnceTheHiddenDockComesBack() {
+    var tracker = settled()
+    tracker.update(place: .init(display: "A", size: CGSize(width: 1512, height: 982), edge: .bottom), thickness: 78, now: 10)
+    tracker.update(place: place, thickness: 78, now: 17)
+    tracker.begin(now: 17)
+    for step in 0..<4 { #expect(takeRect(dockRect(y: 970), at: 17 + 0.5 * Double(step), by: &tracker)) }
+    #expect(takeRect(dockRect(y: 930), at: 19, by: &tracker))
+    #expect(tracker.ends == nil)
+    #expect(takeRect(dockRect(y: 893), at: 19.5, by: &tracker))
+    #expect(!takeRect(dockRect(y: 893), at: 20, by: &tracker))
+    #expect(tracker.ends == 207...1201)
+}
+
+@Test func aHiddenDockKeepsItsEnds() {
+    var tracker = settled()
+    tracker.begin(now: 10)
+    let goesOn = (0..<10).map { takeRect(dockRect(y: 970), at: 10 + 0.5 * Double($0), by: &tracker) }
+    // It is not asked for ever.
+    #expect(goesOn == Array(repeating: true, count: 9) + [false])
+    #expect(tracker.ends == 200...1200)
+    // The next occasion starts over.
+    tracker.begin(now: 100)
+    #expect(takeRect(dockRect(y: 970), at: 100, by: &tracker))
+    #expect(takeRect(dockRect(y: 893), at: 100.5, by: &tracker))
+    #expect(!takeRect(dockRect(y: 893), at: 101, by: &tracker))
+    #expect(tracker.ends == 207...1201)
+}
+
+@Test func hidingDoesNotExcuseOtherProblems() {
+    var tracker = settled()
+    tracker.begin(now: 10)
+    #expect(takeRect(dockRect(y: 970), at: 10, by: &tracker))
+    #expect(takeRect(.zero, at: 10.5, by: &tracker))
+    #expect(tracker.ends == 200...1200)
+    #expect(!takeRect(.zero, at: 11, by: &tracker))
+    #expect(tracker.ends == nil)
+}
+
+/// An app that starts together with the Dock.
+@Test func theFirstEndsCountAtOnceEvenAfterHiding() {
+    var tracker = DockEndsTracker()
+    tracker.update(place: place, thickness: 78, now: 0)
+    tracker.begin(now: 0)
+    #expect(takeRect(dockRect(y: 970), at: 0, by: &tracker))
+    #expect(takeRect(dockRect(y: 893), at: 0.5, by: &tracker))
+    #expect(tracker.ends == 207...1201)
 }
 
 @Test func anotherThicknessKeepsTheEndsForASecond() {
