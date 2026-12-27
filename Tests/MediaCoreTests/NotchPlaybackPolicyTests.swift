@@ -4,9 +4,8 @@ import Testing
 
 // TASK-021 — pure policy seam for the notch's per-frame work.
 //
-// `NotchPlaybackPolicy.frameInterval(isOn:isVisible:isScreenLocked:notchOpen:feature:) -> TimeInterval?`
+// `NotchPlaybackPolicy.frameInterval(isPlaying:isVisible:isScreenLocked:notchOpen:feature:) -> TimeInterval?`
 // where `nil` means paused. Three features: `.rim` (samples the compositor keyframes), `.lyrics`, `.slider`.
-// `isOn` is playback for the lyrics and the slider, and the Edge Light setting for the rim.
 //
 // The matrix is derived from Anchor's spec, not from the implementation: nothing may animate unless it is playing,
 // visible and unlocked; the slider additionally requires the notch to be open; and no feature may request a frame
@@ -23,7 +22,7 @@ private func interval(
     feature: NotchPlaybackPolicy.Feature
 ) -> TimeInterval? {
     NotchPlaybackPolicy.frameInterval(
-        isOn: playing, isVisible: visible, isScreenLocked: locked, notchOpen: open, feature: feature
+        isPlaying: playing, isVisible: visible, isScreenLocked: locked, notchOpen: open, feature: feature
     )
 }
 
@@ -151,6 +150,23 @@ struct NotchPlaybackPolicyTests {
         let slider = try #require(interval(open: true, feature: .slider))
         #expect(rim < lyrics, "rim (\(rim)) is not faster than lyrics (\(lyrics))")
         #expect(lyrics < slider, "lyrics (\(lyrics)) is not faster than the slider (\(slider))")
+    }
+
+    /// The light needs its switch, playback, and a surface to draw on.
+    @Test func theEdgeLightShowsOnlyWhilePlayingWithItsSwitchOn() {
+        for isOn in [true, false] {
+            for playing in [true, false] {
+                for visible in [true, false] {
+                    for locked in [true, false] {
+                        let shows = NotchPlaybackPolicy.showsEdgeLight(
+                            isOn: isOn, isPlaying: playing, isVisible: visible, isScreenLocked: locked
+                        )
+                        #expect(shows == (isOn && playing && visible && !locked),
+                                "on \(isOn), playing \(playing), visible \(visible), locked \(locked)")
+                    }
+                }
+            }
+        }
     }
 
     @Test func thePolicyIsPure() {

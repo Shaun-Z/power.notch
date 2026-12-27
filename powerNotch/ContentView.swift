@@ -697,10 +697,10 @@ struct ContentView: View {
         let isNotchVisible = vm.notchState == .open || vm.effectiveClosedNotchHeight > 0
         let playbackSurfaceVisible = isNotchVisible && (vm.notchState == .open || !vm.hideOnClosed) && !displaysAreAsleep
         let playbackEffectsVisible = playbackSurfaceVisible && !coordinator.isScreenLocked
-        let showFluidRim = NotchPlaybackPolicy.frameInterval(
-            isOn: showEdgeLight, isVisible: playbackSurfaceVisible,
-            isScreenLocked: coordinator.isScreenLocked, notchOpen: vm.notchState == .open, feature: .rim
-        ) != nil
+        let showFluidRim = NotchPlaybackPolicy.showsEdgeLight(
+            isOn: showEdgeLight, isPlaying: musicManager.isPlaying,
+            isVisible: playbackSurfaceVisible, isScreenLocked: coordinator.isScreenLocked
+        )
         let showBaseGlassRim = liquidGlassNotch && isNotchVisible && !showFluidRim
 
         // Unified open insets: both Hanging Notch and Dynamic Island share identical inner

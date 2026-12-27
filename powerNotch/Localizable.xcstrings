@@ -1329,7 +1329,7 @@
     "+%lld" : {
 
     },
-    "A moving light along the edge of the notch and Dynamic Island. It stays on even when nothing is playing, and uses the Media color below." : {
+    "A moving light along the edge of the notch and Dynamic Island while media is playing. It uses the Media color below." : {
 
     },
     "About" : {

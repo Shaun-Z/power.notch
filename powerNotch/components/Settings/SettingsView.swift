@@ -1524,7 +1524,7 @@ struct Appearance: View {
             } header: {
                 Text("Edge Light")
             } footer: {
-                Text("A moving light along the edge of the notch and Dynamic Island. It stays on even when nothing is playing, and uses the Media color below.")
+                Text("A moving light along the edge of the notch and Dynamic Island while media is playing. It uses the Media color below.")
             }
 
             Section {
