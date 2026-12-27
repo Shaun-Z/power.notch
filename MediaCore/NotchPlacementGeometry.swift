@@ -194,10 +194,13 @@ struct NotchDisplayArea: Equatable, Sendable {
     /// - Parameter length: what has to fit there along the edge.
     func besideDock(length: CGFloat) -> [CGRect] {
         guard let edge = dockEdge, let dock = dockSpan?.dock else { return [] }
-        let end = edge.length(of: size)
-        return [(0, dock.lowerBound - Self.dockSideGap), (dock.upperBound + Self.dockSideGap, end)]
-            .filter { $0.1 - $0.0 >= max(length, 0) && $0.1 > $0.0 }
-            .map { CGRect(origin: .zero, size: size).limited(to: $0.0...$0.1, along: edge) }
+        let gaps: [(start: CGFloat, end: CGFloat)] = [
+            (0, dock.lowerBound - Self.dockSideGap), (dock.upperBound + Self.dockSideGap, edge.length(of: size)),
+        ]
+        let display = CGRect(origin: .zero, size: size), needed = max(length, 0)
+        return gaps
+            .filter { $0.end > $0.start && $0.end - $0.start >= needed }
+            .map { display.limited(to: $0.start...$0.end, along: edge) }
     }
 
     /// How far an outline reaches past the line it rests on.

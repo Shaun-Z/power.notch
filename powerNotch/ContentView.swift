@@ -709,6 +709,7 @@ struct ContentView: View {
         let openOuterWidth: CGFloat = openNotchSize.width + openOuterEarWidth * 2
         let openTopInnerPadding: CGFloat = openConcentricInset
         let openBottomInnerPadding: CGFloat = openConcentricInset
+        let windowJump = CGSize(width: -vm.windowOffset.width, height: -vm.windowOffset.height)
 
         ZStack(alignment: .top) {
             VStack(spacing: 0) {
@@ -910,7 +911,7 @@ struct ContentView: View {
             value: vm.surfaceOffset
         )
         // The window jumps to its new frame, and this part of the offset has to jump with it.
-        .animation(nil) { $0.offset(x: -vm.windowOffset.width, y: -vm.windowOffset.height) }
+        .offsetWithoutAnimation(windowJump)
         .frame(
             maxWidth: vm.windowLayout?.windowFrame.width ?? windowSize.width,
             maxHeight: vm.windowLayout?.windowFrame.height ?? windowSize.height,
@@ -1673,4 +1674,11 @@ struct GeneralDropTargetDelegate: DropDelegate {
     return ContentView()
         .environmentObject(vm)
         .frame(width: vm.notchSize.width, height: vm.notchSize.height)
+}
+
+private extension View {
+    /// Apart from `ContentView.body` because it made that far slower to type-check.
+    func offsetWithoutAnimation(_ offset: CGSize) -> some View {
+        animation(nil) { $0.offset(offset) }
+    }
 }

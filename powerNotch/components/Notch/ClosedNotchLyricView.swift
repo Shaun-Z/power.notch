@@ -228,35 +228,11 @@ struct NotchUnifiedLyricOverlay: View {
 
         Group {
             if targetRect.width > 0 && targetRect.height > 0 {
-                lyricFlightContent(
+                transitioningContent(
                     targetRect: targetRect,
                     targetInlineProgress: targetInlineProgress,
                     flightAnimation: flightAnim
                 )
-                .animation(.easeInOut(duration: 0.18)) { view in
-                    view.opacity(
-                        isVisible
-                            ? (gestureProgress != 0 && isOpen ? 1.0 - min(abs(gestureProgress) * 0.1, 0.3) : 1.0)
-                            : 0.0
-                    )
-                }
-                .onChange(of: targetRect) { _, newRect in
-                    if newRect.width > 0 && newRect.height > 0 {
-                        lastValidRect = newRect
-                    }
-                }
-                .onChange(of: isOpen) { _, _ in
-                    lastTransitionWasTabSwitch = false
-                    beginTransitionWindow()
-                }
-                .onChange(of: isHomeTab) { _, _ in
-                    guard isOpen else { return }
-                    lastTransitionWasTabSwitch = true
-                    beginTransitionWindow(duration: 0.34)
-                }
-                .onChange(of: isTransitioning) { _, transitioning in
-                    finishTransition(transitioning)
-                }
                 .onChange(of: showBottomEdgeOpenLyrics) { _, _ in
                     if !isInFlight {
                         wasVisible = isVisible
@@ -279,6 +255,45 @@ struct NotchUnifiedLyricOverlay: View {
             }
         }
         .allowsHitTesting(false)
+    }
+
+    private var contentOpacity: Double {
+        guard isVisible else { return 0 }
+        guard gestureProgress != 0, isOpen else { return 1 }
+        return 1 - min(abs(gestureProgress) * 0.1, 0.3)
+    }
+
+    /// Apart from `body` because Xcode 26 cannot type-check all of the modifiers in one expression.
+    private func transitioningContent(
+        targetRect: CGRect,
+        targetInlineProgress: CGFloat,
+        flightAnimation: Animation?
+    ) -> some View {
+        lyricFlightContent(
+            targetRect: targetRect,
+            targetInlineProgress: targetInlineProgress,
+            flightAnimation: flightAnimation
+        )
+        .animation(.easeInOut(duration: 0.18)) { view in
+            view.opacity(contentOpacity)
+        }
+        .onChange(of: targetRect) { _, newRect in
+            if newRect.width > 0 && newRect.height > 0 {
+                lastValidRect = newRect
+            }
+        }
+        .onChange(of: isOpen) { _, _ in
+            lastTransitionWasTabSwitch = false
+            beginTransitionWindow()
+        }
+        .onChange(of: isHomeTab) { _, _ in
+            guard isOpen else { return }
+            lastTransitionWasTabSwitch = true
+            beginTransitionWindow(duration: 0.34)
+        }
+        .onChange(of: isTransitioning) { _, transitioning in
+            finishTransition(transitioning)
+        }
     }
 
     private func finishTransition(_ transitioning: Bool) {
