@@ -436,6 +436,9 @@ extension Defaults.Keys {
     static let waitInterval = Key<Double>("waitInterval", default: 3)
     static let showShuffleAndRepeat = Key<Bool>("showShuffleAndRepeat", default: false)
     static let enableLyrics = Key<Bool>("enableLyrics", default: true)
+    /// On macOS 27.3 and later, leave the artwork and visualizer out of the closed notch while
+    /// macOS shows them in its Now Playing capsule.
+    static let hideNowPlayingDuplicatesInNotch = Key<Bool>("hideNowPlayingDuplicatesInNotch", default: true)
     static let musicControlSlots = Key<[MusicControlButton]>(
         "musicControlSlots",
         default: MusicControlButton.defaultLayout

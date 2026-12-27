@@ -86,7 +86,7 @@ Say hello to **powerNotch** — it turns your Mac's notch, or a Dynamic Island o
 
 ## Features
 
-- **Music Live Activity & Visualizer** — Dynamic playback controls and audio visualizer right in the notch (Apple Music, Spotify, YouTube Music, and system Now Playing).
+- **Music Live Activity & Visualizer** — Dynamic playback controls and audio visualizer right in the notch (Apple Music, Spotify, YouTube Music, and system Now Playing). On macOS 27.3 and later, where the menu bar shows Now Playing with album art and a waveform, the closed notch leaves those out and keeps the lyrics; it shows them again in full screen when the menu bar is hidden, or when Now Playing is turned off in System Settings. Turn this off in **Settings → Media**.
 - **NetEase Cloud Music** — Playback controls, track information, artwork, and synchronized lyrics for the native macOS client (experimental).
 - **Closed-Notch Real-Time Lyrics** — Displays synchronized lyrics below the closed notch on notched screens, or inside the collapsed Dynamic Island on other screens, with multi-source fallback (LRCLIB, NetEase, LewdHuTao, lyrics.ovh), adapted from [lycrics_notch](https://github.com/Dreammmmix/lycrics_notch).
 - **Calendar & Reminders Integration** — Quick overview of upcoming events and reminders.
