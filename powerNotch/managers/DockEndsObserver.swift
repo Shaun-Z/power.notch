@@ -49,6 +49,12 @@ final class DockEndsObserver {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &cancellables)
+        BoringViewCoordinator.shared.$isScreenLocked
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refresh() }
+            .store(in: &cancellables)
         FullscreenMediaDetector.shared.$anyFullscreenStatus
             .dropFirst()
             .removeDuplicates()
@@ -79,8 +85,8 @@ final class DockEndsObserver {
             change(problem: "no access") { $0.forget() }
             return
         }
-        // While the Dock hides, or behind a full-screen app, nothing rests on it.
-        guard context() != nil else { return }
+        // While the Dock hides, or behind a full-screen app, nothing rests on it. A locked screen has no Dock.
+        guard context() != nil, !BoringViewCoordinator.shared.isScreenLocked else { return }
         tracker.begin(now: Self.now)
         series = Task { @MainActor [weak self] in
             while await self?.readOnce() == true {
@@ -98,7 +104,7 @@ final class DockEndsObserver {
         guard !Task.isCancelled, let context = context(), context.place == tracker.place, !waitsForPointer() else {
             return false
         }
-        let ends: ClosedRange<CGFloat>?, problem: String?
+        var goesOn = false
         switch reading {
         case .success(let global):
             // Accessibility counts from the top of the first display.
@@ -106,14 +112,12 @@ final class DockEndsObserver {
             let rect = context.screen.localRect(fromGlobal: CGRect(
                 x: global.minX, y: top - global.maxY, width: global.width, height: global.height
             ))
-            switch DockRect.ends(of: rect, in: context.area, tiles: DockObserver.shared.tiles) {
-            case .success(let found): (ends, problem) = (found, nil)
-            case .failure(let reason): (ends, problem) = (nil, "\(reason.rawValue) \(rect)")
-            }
-        case .failure(let error): (ends, problem) = (nil, "error \(error.code)")
+            let ends = DockRect.ends(of: rect, in: context.area, tiles: DockObserver.shared.tiles)
+            let problem: String? = if case .failure(let reason) = ends { "\(reason.rawValue) \(rect)" } else { nil }
+            change(problem: problem) { goesOn = $0.take(ends, now: Self.now) }
+        case .failure(let error):
+            change(problem: "error \(error.code)") { goesOn = $0.take(nil, now: Self.now) }
         }
-        var goesOn = false
-        change(problem: problem) { goesOn = $0.take(ends, now: Self.now) }
         return goesOn
     }
 
