@@ -9,6 +9,7 @@ stable/beta follow too.
 
 from __future__ import annotations
 
+import base64
 import os
 import subprocess
 import tempfile
@@ -106,6 +107,141 @@ class WorkflowSmokeTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Could not determine whether v0.1.0 already exists", result.stdout)
         self.assertEqual(output, "")
+
+    def run_nightly_step(self, name: str, lookup: str):
+        """Runs one step of the publish job. `lookup` is what gh answers for the thing the step looks up.
+
+        Returns the result and the write requests with their bodies.
+        """
+        step = self.nightly.split(f"      - name: {name}\n", 1)[1]
+        block = step.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0]
+        # As the real gh: the body of an error goes to stdout, even with --jq.
+        mock = """
+        answer_lookup() {
+          case "$MOCK_LOOKUP" in
+            missing)
+              printf '%s' '{"message":"Not Found","status":"404"}'
+              echo 'gh: Not Found (HTTP 404)' >&2; return 1 ;;
+            forbidden)
+              printf '%s' '{"message":"Resource not accessible by integration","status":"403"}'
+              echo 'gh: Resource not accessible by integration (HTTP 403)' >&2; return 1 ;;
+            unavailable) echo 'gh: Service Unavailable (HTTP 503)' >&2; return 1 ;;
+            offline) echo 'error connecting to api.github.com' >&2; return 1 ;;
+            *) printf '%s\\n' "$MOCK_LOOKUP" ;;
+          esac
+        }
+        gh() {
+          case "$*" in
+            *"-X "*)
+              printf '%s ' "$@" >> "$MOCK_WRITES"
+              cat >> "$MOCK_WRITES"
+              printf '\\n' >> "$MOCK_WRITES"
+              case "$*" in
+                */git/trees*) printf '%s\\n' "$MOCK_TREE" ;;
+                */git/commits*) printf '%s\\n' '{"sha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","verification":{"verified":true}}' ;;
+              esac ;;
+            *git/ref/tags/nightly*|*contents/updater/appcast-dev.xml*) answer_lookup ;;
+            *git/ref/heads/dev*) printf '%s\\n' "$SOURCE_SHA" ;;
+            */compare/*) echo identical ;;
+            *git/commits/*) printf '%s\\n' "$MOCK_TREE" ;;
+            *contents/powerNotch.xcodeproj/project.pbxproj*) base64 < "$MOCK_PROJECT" ;;
+            *) echo "Unexpected gh call: $*" >&2; return 1 ;;
+          esac
+        }
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".github").symlink_to(REPOSITORY_ROOT / ".github")
+            (root / "updater").mkdir()
+            (root / "updater" / "appcast-dev.xml").write_text(self.NIGHTLY_APPCAST, encoding="utf-8")
+            project = root / "project.pbxproj"
+            project.write_text("CURRENT_PROJECT_VERSION = 270;\nMARKETING_VERSION = 0.2.6;\n", encoding="utf-8")
+            writes = root / "writes"
+            writes.touch()
+            result = subprocess.run(
+                ["bash", "-c", textwrap.dedent(mock) + textwrap.dedent(block)],
+                cwd=root,
+                env={
+                    **os.environ,
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                    "MOCK_LOOKUP": lookup,
+                    "MOCK_WRITES": str(writes),
+                    "MOCK_PROJECT": str(project),
+                    "MOCK_TREE": "d" * 40,
+                    "REPO": "Shaun-Z/power.notch",
+                    "TAG": "nightly",
+                    "BRANCH_NAME": "dev",
+                    "SOURCE_SHA": self.SOURCE_SHA,
+                    "SHORT_SHA": self.SOURCE_SHA[:7],
+                    "APPCAST_FILE": "appcast-dev.xml",
+                    "APPCAST_PATH": "updater/appcast-dev.xml",
+                    "PBXPROJ_PATH": "powerNotch.xcodeproj/project.pbxproj",
+                    "RUNNER_TEMP": directory,
+                },
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            return result, writes.read_text(encoding="utf-8")
+
+    SOURCE_SHA = "a" * 40
+    NIGHTLY_APPCAST = (
+        '<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item>'
+        "<sparkle:version>280</sparkle:version>"
+        "<sparkle:shortVersionString>0.2.6</sparkle:shortVersionString>"
+        "</item></channel></rss>\n"
+    )
+    TAG_STEP = "Point the nightly tag at the built source"
+    APPCAST_STEP = "Commit branch appcast pointer"
+
+    def test_nightly_tag_on_the_built_source_stays(self) -> None:
+        result, writes = self.run_nightly_step(self.TAG_STEP, self.SOURCE_SHA)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(writes, "")
+
+    def test_nightly_tag_elsewhere_is_moved(self) -> None:
+        result, writes = self.run_nightly_step(self.TAG_STEP, "b" * 40)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(writes.count("\n"), 1)
+        self.assertIn("-X PATCH repos/Shaun-Z/power.notch/git/refs/tags/nightly", writes)
+        self.assertIn(f'{{"sha":"{self.SOURCE_SHA}","force":true}}', writes)
+
+    def test_missing_nightly_tag_is_created(self) -> None:
+        result, writes = self.run_nightly_step(self.TAG_STEP, "missing")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(writes.count("\n"), 1)
+        self.assertIn("-X POST repos/Shaun-Z/power.notch/git/refs ", writes)
+        self.assertIn(f'{{"ref":"refs/tags/nightly","sha":"{self.SOURCE_SHA}"}}', writes)
+
+    def test_failed_nightly_tag_lookup_changes_nothing(self) -> None:
+        for lookup in ("forbidden", "unavailable", "offline", "", "null", '{"message":"?"}', "b" * 39):
+            with self.subTest(lookup=lookup):
+                result, writes = self.run_nightly_step(self.TAG_STEP, lookup)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("::error::", result.stdout)
+                self.assertEqual(writes, "")
+
+    def test_first_nightly_appcast_is_committed(self) -> None:
+        # The branch has no appcast-dev.xml until the first nightly adds it.
+        result, writes = self.run_nightly_step(self.APPCAST_STEP, "missing")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("<sparkle:version>280</sparkle:version>", writes)
+        self.assertIn("CURRENT_PROJECT_VERSION = 280;", writes)
+        self.assertIn("-X PATCH repos/Shaun-Z/power.notch/git/refs/heads/dev", writes)
+
+    def test_existing_nightly_appcast_is_replaced(self) -> None:
+        result, writes = self.run_nightly_step(self.APPCAST_STEP, base64.b64encode(b"<rss/>").decode())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("<sparkle:version>280</sparkle:version>", writes)
+        self.assertIn("-X PATCH repos/Shaun-Z/power.notch/git/refs/heads/dev", writes)
+
+    def test_failed_nightly_appcast_lookup_commits_nothing(self) -> None:
+        for lookup in ("forbidden", "unavailable", "offline"):
+            with self.subTest(lookup=lookup):
+                result, writes = self.run_nightly_step(self.APPCAST_STEP, lookup)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("::error::", result.stdout)
+                self.assertEqual(writes, "")
 
     def test_nightly_uses_the_fixed_rolling_tag_and_asset(self) -> None:
         self.assertIn("TAG: nightly", self.nightly)
