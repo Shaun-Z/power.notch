@@ -173,16 +173,13 @@ private struct ConnectedDisplayInfo: Identifiable, Equatable {
 }
 
 struct GeneralSettings: View {
-    @State private var displays: [ConnectedDisplayInfo] = ConnectedDisplayInfo.currentDisplays()
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject var coordinator = BoringViewCoordinator.shared
 
     @Default(.mirrorShape) var mirrorShape
     @Default(.showEmojis) var showEmojis
     @Default(.gestureSensitivity) var gestureSensitivity
-    @Default(.minimumHoverDuration) var minimumHoverDuration
     @Default(.enableGestures) var enableGestures
-    @Default(.openNotchOnHover) var openNotchOnHover
     @Default(.hapticFeedbackLevel) var hapticFeedbackLevel
     
 
@@ -201,14 +198,6 @@ struct GeneralSettings: View {
                 Text("System features")
             }
 
-            Section {
-                DisplayModeSettingsRows(displays: displays)
-            } header: {
-                Text("Displays")
-            } footer: {
-                Text("Choose Notch, Dynamic Island, or Off independently for each connected display.")
-            }
-
             NotchBehaviour()
 
             gestureControls()
@@ -221,17 +210,6 @@ struct GeneralSettings: View {
         }
         .accentColor(.effectiveAccent)
         .navigationTitle("General")
-        .onAppear {
-            displays = ConnectedDisplayInfo.currentDisplays()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
-            displays = ConnectedDisplayInfo.currentDisplays()
-        }
-        .onChange(of: openNotchOnHover) {
-            if !openNotchOnHover {
-                enableGestures = true
-            }
-        }
     }
 
     @ViewBuilder
@@ -240,7 +218,6 @@ struct GeneralSettings: View {
             Defaults.Toggle(key: .enableGestures) {
                 Text("Enable gestures")
             }
-                .disabled(!openNotchOnHover)
             if enableGestures {
                 Toggle("Change media with horizontal gestures", isOn: .constant(false))
                     .disabled(true)
@@ -266,7 +243,7 @@ struct GeneralSettings: View {
             }
         } footer: {
             Text(
-                "Two-finger swipe up on notch to close, two-finger swipe down on notch to open when **Open notch on hover** option is disabled"
+                "Swipe down on the notch with two fingers to open it, and swipe up to close it."
             )
             .multilineTextAlignment(.trailing)
             .foregroundStyle(.secondary)
@@ -277,9 +254,6 @@ struct GeneralSettings: View {
     @ViewBuilder
     func NotchBehaviour() -> some View {
         Section {
-            Defaults.Toggle(key: .openNotchOnHover) {
-                Text("Open notch on hover")
-            }
             Slider(
                 value: Binding(
                     get: { Double(hapticFeedbackLevel.rawValue) },
@@ -303,16 +277,6 @@ struct GeneralSettings: View {
                 }
             }
             Toggle("Remember last tab", isOn: $coordinator.openLastTabByDefault)
-            if openNotchOnHover {
-                Slider(value: $minimumHoverDuration, in: 0...1, step: 0.1) {
-                    HStack {
-                        Text("Hover delay")
-                        Spacer()
-                        Text("\(minimumHoverDuration, specifier: "%.1f")s")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
         } header: {
             Text("Notch behavior")
         }
@@ -623,6 +587,26 @@ struct Media: View {
                     "Show music live activity",
                     isOn: $coordinator.musicLiveActivityEnabled.animation()
                 )
+                if SystemNowPlayingCapsuleMonitor.systemShowsCapsule {
+                    Defaults.Toggle(key: .hideNowPlayingDuplicatesInNotch) {
+                        Text("Hide artwork and visualizer while macOS shows Now Playing")
+                    }
+                    .disabled(!coordinator.musicLiveActivityEnabled)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(
+                            "macOS shows the album art and a waveform for Now Playing in the menu bar. powerNotch keeps lyrics and other details in the notch and leaves out what the menu bar already shows. Turn this off if Now Playing doesn't appear in your menu bar."
+                        )
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                        Button("Live Activities Settings…") {
+                            if let url = URL(
+                                string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension?LiveActivities"
+                            ) {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    }
+                }
                 Defaults.Toggle(key: .enableLyrics) {
                     HStack {
                         Text("Show lyrics")
@@ -834,13 +818,14 @@ private struct DeveloperSettings: View {
     @Default(.developerAnimationSpeed) private var animationSpeed
     @Default(.displayDynamicIslandTuning) private var displayDynamicIslandTuning
     @Default(.displayNotchVisibility) private var displayNotchVisibility
-    @Default(.dynamicIslandShape) private var dynamicIslandShape
-    @Default(.displayDynamicIslandShape) private var displayDynamicIslandShape
+    @Default(.displayNotchMode) private var displayNotchMode
+    @Default(.defaultNotchMode) private var defaultNotchMode
     @State private var screenRefreshToken = UUID()
 
     private var enabledDisplays: [(info: ConnectedDisplayInfo, defaultHeight: Double)] {
         let _ = screenRefreshToken
         let _ = displayNotchVisibility
+        let _ = (displayNotchMode, defaultNotchMode)
 
         let mainUUID = NSScreen.main?.displayUUID
         return DisplayNotchSettings.enabledScreens().compactMap { screen in
@@ -924,24 +909,20 @@ private struct DeveloperSettings: View {
 
             Section {
                 let anyActiveUsesDynamicIsland = activeDisplays.contains {
-                    DisplayNotchSettings.usesDynamicIsland(
-                        forUUID: $0.info.uuid,
-                        overrides: displayDynamicIslandShape,
-                        defaultEnabled: dynamicIslandShape
-                    )
+                    DisplayNotchSettings.mode(forUUID: $0.info.uuid) == .island
                 }
                 if !anyActiveUsesDynamicIsland {
                     HStack(spacing: 8) {
                         Image(systemName: "info.circle")
                             .foregroundStyle(.secondary)
-                        Text("Dynamic Island is currently turned off in General settings. Values configured here take effect once Dynamic Island is selected for a display.")
+                        Text("Dynamic Island is currently turned off in Appearance settings. Values configured here take effect once Dynamic Island is selected for a display.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
 
                 if activeDisplays.isEmpty {
-                    Text("No displays currently have the notch enabled. Enable at least one display in General settings.")
+                    Text("No displays currently have the notch enabled. Enable at least one display in Appearance settings.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
@@ -950,11 +931,8 @@ private struct DeveloperSettings: View {
                         let defaultHeight = entry.defaultHeight
                         let currentTuning = tuning(for: display.uuid)
                         let effectiveHeight = currentTuning.totalHeight ?? defaultHeight
-                        let isDisplayUsingIsland = DisplayNotchSettings.usesDynamicIsland(
-                            forUUID: display.uuid,
-                            overrides: displayDynamicIslandShape,
-                            defaultEnabled: dynamicIslandShape
-                        )
+                        let displayMode = DisplayNotchSettings.mode(forUUID: display.uuid)
+                        let isDisplayUsingIsland = displayMode == .island
 
                         let offsetBinding = Binding<Double>(
                             get: { tuning(for: display.uuid).verticalOffset },
@@ -990,7 +968,7 @@ private struct DeveloperSettings: View {
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1)
                                     .background(Capsule().fill(Color.secondary.opacity(0.15)))
-                                Text(isDisplayUsingIsland ? "Dynamic Island" : "Notch mode")
+                                Text(isDisplayUsingIsland ? "Dynamic Island" : displayMode == .auto ? "Auto" : "Notch mode")
                                     .font(.caption2)
                                     .foregroundStyle(isDisplayUsingIsland ? Color.effectiveAccent : .secondary)
                                     .padding(.horizontal, 5)
@@ -1464,8 +1442,23 @@ struct Appearance: View {
     @State private var name: String = ""
     @State private var url: String = ""
     @State private var speed: CGFloat = 1.0
+    @State private var displays: [ConnectedDisplayInfo] = ConnectedDisplayInfo.currentDisplays()
     var body: some View {
         Form {
+            Section {
+                DisplayModeSettingsRows(displays: displays)
+                    .onAppear {
+                        displays = ConnectedDisplayInfo.currentDisplays()
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+                        displays = ConnectedDisplayInfo.currentDisplays()
+                    }
+            } header: {
+                Text("Displays")
+            } footer: {
+                Text("Auto becomes a notch when you move it to a screen edge or the Dock, and a Dynamic Island everywhere else. Right-click the notch and choose Move to drag it.")
+            }
+
             Section {
                 Toggle("Always show tabs", isOn: $coordinator.alwaysShowTabs)
                 Defaults.Toggle(key: .settingsIconInNotch) {
@@ -1481,13 +1474,7 @@ struct Appearance: View {
                     "Use Liquid Glass",
                     isOn: Binding(
                         get: { liquidGlassNotch },
-                        set: { newValue in
-                            liquidGlassNotch = newValue
-                            LiquidGlassAppearance.syncResolvedAppearance(
-                                isEnabled: newValue,
-                                mode: liquidGlassAppearanceMode
-                            )
-                        }
+                        set: { LiquidGlassAppearance.setEnabled($0) }
                     )
                 )
                 HStack {
@@ -1528,6 +1515,16 @@ struct Appearance: View {
                 LiquidGlassOpacitySetting()
             } header: {
                 Text("Liquid Glass")
+            }
+
+            Section {
+                Defaults.Toggle(key: .showEdgeLight) {
+                    Text("Show edge light")
+                }
+            } header: {
+                Text("Edge Light")
+            } footer: {
+                Text("A moving light along the edge of the notch and Dynamic Island while media is playing. It uses the Media color below.")
             }
 
             Section {
@@ -1834,54 +1831,45 @@ private struct LiquidGlassOpacitySetting: View {
     }
 }
 
-private enum DisplayNotchModeOption: Hashable {
-    case notch
-    case dynamicIsland
-    case off
-}
-
 private struct DisplayModeSettingsRows: View {
     let displays: [ConnectedDisplayInfo]
 
+    // Observed so that the rows update; `DisplayNotchSettings` reads the values.
     @Default(.displayNotchVisibility) private var displayNotchVisibility
-    @Default(.dynamicIslandShape) private var dynamicIslandShape
-    @Default(.displayDynamicIslandShape) private var displayDynamicIslandShape
+    @Default(.displayNotchMode) private var displayNotchMode
+    @Default(.defaultNotchMode) private var defaultNotchMode
 
-    private func mode(for display: ConnectedDisplayInfo) -> DisplayNotchModeOption {
-        let _ = displayNotchVisibility
-        guard DisplayNotchSettings.isEnabled(forUUID: display.uuid) else {
-            return .off
-        }
-        return DisplayNotchSettings.usesDynamicIsland(
-            forUUID: display.uuid,
-            overrides: displayDynamicIslandShape,
-            defaultEnabled: dynamicIslandShape
-        ) ? .dynamicIsland : .notch
+    /// The display's shape, or `nil` when the notch is off there.
+    private func mode(for display: ConnectedDisplayInfo) -> NotchDisplayMode? {
+        let _ = (displayNotchVisibility, displayNotchMode, defaultNotchMode)
+        guard DisplayNotchSettings.isEnabled(forUUID: display.uuid) else { return nil }
+        return DisplayNotchSettings.mode(forUUID: display.uuid)
     }
 
-    private var allNotch: Bool {
-        !displays.isEmpty && displays.allSatisfy { mode(for: $0) == .notch }
+    private func isEverywhere(_ mode: NotchDisplayMode?) -> Bool {
+        !displays.isEmpty && displays.allSatisfy { self.mode(for: $0) == mode }
     }
 
-    private var allDynamicIsland: Bool {
-        !displays.isEmpty && displays.allSatisfy { mode(for: $0) == .dynamicIsland }
-    }
-
-    private var allOff: Bool {
-        !displays.isEmpty && displays.allSatisfy { mode(for: $0) == .off }
-    }
+    private static let applyAllOptions: [(title: String, mode: NotchDisplayMode?)] = [
+        ("All Off", nil), ("All Auto", .auto), ("All Dynamic Island", .island), ("All Notch", .notch),
+    ]
 
     private var summarySubtitle: String {
-        if allDynamicIsland {
-            return "All Dynamic Island"
+        Self.applyAllOptions.first { isEverywhere($0.mode) }?.title ?? "Custom per display"
+    }
+
+    @ViewBuilder
+    private func applyAllButtons(_ range: Range<Int>) -> some View {
+        ForEach(range, id: \.self) { index in
+            let option = Self.applyAllOptions[index]
+            applyAllButton(title: option.title, isActive: isEverywhere(option.mode)) {
+                if let mode = option.mode {
+                    DisplayNotchSettings.setModeForAllDisplays(mode)
+                } else {
+                    DisplayNotchSettings.setAllDisplaysEnabled(false)
+                }
+            }
         }
-        if allNotch {
-            return "All Notch"
-        }
-        if allOff {
-            return "All Off"
-        }
-        return "Custom per display"
     }
 
     var body: some View {
@@ -1894,36 +1882,23 @@ private struct DisplayModeSettingsRows: View {
                     .foregroundStyle(.secondary)
             }
 
-            HStack(spacing: 6) {
-                applyAllButton(title: "All Notch", isActive: allNotch) {
-                    DisplayNotchSettings.setUsesDynamicIslandForAllDisplays(false)
-                }
-                applyAllButton(title: "All Dynamic Island", isActive: allDynamicIsland) {
-                    DisplayNotchSettings.setUsesDynamicIslandForAllDisplays(true)
-                }
-                applyAllButton(title: "All Off", isActive: allOff) {
-                    DisplayNotchSettings.setAllDisplaysEnabled(false)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { applyAllButtons(0..<4) }
+                VStack(spacing: 6) {
+                    HStack(spacing: 6) { applyAllButtons(0..<2) }
+                    HStack(spacing: 6) { applyAllButtons(2..<4) }
                 }
             }
         }
         .padding(.vertical, 2)
 
         ForEach(displays) { display in
-            let modeBinding = Binding<DisplayNotchModeOption>(
+            let modeBinding = Binding<NotchDisplayMode?>(
                 get: { mode(for: display) },
                 set: { newMode in
-                    switch newMode {
-                    case .notch:
-                        DisplayNotchSettings.setUsesDynamicIsland(false, forUUID: display.uuid)
-                        if !DisplayNotchSettings.isEnabled(forUUID: display.uuid) {
-                            DisplayNotchSettings.setEnabled(true, forUUID: display.uuid)
-                        }
-                    case .dynamicIsland:
-                        DisplayNotchSettings.setUsesDynamicIsland(true, forUUID: display.uuid)
-                        if !DisplayNotchSettings.isEnabled(forUUID: display.uuid) {
-                            DisplayNotchSettings.setEnabled(true, forUUID: display.uuid)
-                        }
-                    case .off:
+                    if let newMode {
+                        DisplayNotchSettings.setMode(newMode, forUUID: display.uuid)
+                    } else {
                         DisplayNotchSettings.setEnabled(false, forUUID: display.uuid)
                     }
                 }
@@ -1973,9 +1948,10 @@ private struct DisplayModeSettingsRows: View {
                 }
 
                 Picker("", selection: modeBinding) {
-                    Text("Notch").tag(DisplayNotchModeOption.notch)
-                    Text("Dynamic Island").tag(DisplayNotchModeOption.dynamicIsland)
-                    Text("Off").tag(DisplayNotchModeOption.off)
+                    Text("Off").tag(NotchDisplayMode?.none)
+                    Text("Auto").tag(NotchDisplayMode?.some(.auto))
+                    Text("Dynamic Island").tag(NotchDisplayMode?.some(.island))
+                    Text("Notch").tag(NotchDisplayMode?.some(.notch))
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()

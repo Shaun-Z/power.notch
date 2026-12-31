@@ -128,6 +128,12 @@ enum LiquidGlassAppearance {
         return UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == nil
     }
 
+    /// The one way to switch Liquid Glass, from the settings and from the notch's context menu.
+    static func setEnabled(_ isEnabled: Bool) {
+        Defaults[.liquidGlassNotch] = isEnabled
+        syncResolvedAppearance(isEnabled: isEnabled)
+    }
+
     static func syncResolvedAppearance(
         isEnabled: Bool = Defaults[.liquidGlassNotch],
         mode: LiquidGlassAppearanceMode = Defaults[.liquidGlassAppearanceMode]

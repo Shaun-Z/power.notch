@@ -42,6 +42,42 @@ struct UsageLogLineReaderTests {
         return collected
     }
 
+    // MARK: - Memory
+
+    /// What parsing a line leaves to the autorelease pool, as JSONSerialization does.
+    private final class Leftover: NSObject {
+        final class Count {
+            var alive = 0
+            var most = 0
+        }
+
+        private let count: Count
+
+        init(_ count: Count) {
+            self.count = count
+            super.init()
+            count.alive += 1
+            count.most = max(count.most, count.alive)
+        }
+
+        deinit { count.alive -= 1 }
+    }
+
+    @Test func whatALineLeavesBehindIsGoneBeforeTheFileEnds() throws {
+        // Two lines per chunk, a hundred chunks.
+        let url = try makeTempFile(Data(String(repeating: "0123456\n", count: 200).utf8))
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let count = Leftover.Count()
+        var delivered = 0
+        try AIUsageLogLineReader.forEachLine(in: url, chunkSize: 16) { _ in
+            delivered += 1
+            _ = Unmanaged.passRetained(Leftover(count)).autorelease()
+        }
+        #expect(delivered == 200)
+        #expect(count.most <= 2, "\(count.most) lines' leftovers were alive at once")
+    }
+
     // MARK: - Chunk boundaries
 
     @Test func aLineSplitAcrossTheChunkBoundaryIsDeliveredOnce() throws {

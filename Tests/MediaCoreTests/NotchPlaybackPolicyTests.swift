@@ -152,6 +152,23 @@ struct NotchPlaybackPolicyTests {
         #expect(lyrics < slider, "lyrics (\(lyrics)) is not faster than the slider (\(slider))")
     }
 
+    /// The light needs its switch, playback, and a surface to draw on.
+    @Test func theEdgeLightShowsOnlyWhilePlayingWithItsSwitchOn() {
+        for isOn in [true, false] {
+            for playing in [true, false] {
+                for visible in [true, false] {
+                    for locked in [true, false] {
+                        let shows = NotchPlaybackPolicy.showsEdgeLight(
+                            isOn: isOn, isPlaying: playing, isVisible: visible, isScreenLocked: locked
+                        )
+                        #expect(shows == (isOn && playing && visible && !locked),
+                                "on \(isOn), playing \(playing), visible \(visible), locked \(locked)")
+                    }
+                }
+            }
+        }
+    }
+
     @Test func thePolicyIsPure() {
         for feature in features {
             let first = interval(open: true, feature: feature)

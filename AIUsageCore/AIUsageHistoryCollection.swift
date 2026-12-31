@@ -73,7 +73,9 @@ enum AIUsageLogLineReader {
 
         var carry = Data()
         var linesSinceCheck = 0
-        while let chunk = try file.read(upToCount: max(1, chunkSize)), !chunk.isEmpty {
+        // Reading and parsing leave temporary objects behind. Without a pool they stay until the whole scan ends.
+        while try autoreleasepool(invoking: {
+            guard let chunk = try file.read(upToCount: max(1, chunkSize)), !chunk.isEmpty else { return false }
             try checkCancellation()
             try chunk.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
                 var start = 0
@@ -100,7 +102,8 @@ enum AIUsageLogLineReader {
                     carry.append(contentsOf: bytes[start...])
                 }
             }
-        }
+            return true
+        }) {}
         try checkCancellation()
         if !carry.isEmpty {
             consume(AIUsageLogInput.decode(carry))
