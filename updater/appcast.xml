@@ -3,41 +3,47 @@
     <channel>
         <title>powerNotch</title>
         <item>
-            <title>0.2.6</title>
-            <pubDate>Thu, 17 Dec 2026 04:07:29 +0000</pubDate>
+            <title>0.3.0</title>
+            <pubDate>Thu, 31 Dec 2026 10:14:56 +0000</pubDate>
             <link>https://github.com/Shaun-Z/power.notch/releases</link>
-            <sparkle:version>283</sparkle:version>
-            <sparkle:shortVersionString>0.2.6</sparkle:shortVersionString>
+            <sparkle:version>285</sparkle:version>
+            <sparkle:shortVersionString>0.3.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <description><![CDATA[## Summary
+            <description><![CDATA[Brings everything on `dev` since v0.2.6 to `main`. Each part was reviewed in its own PR, which has the details.
 
-### Claude API provider (Console spend via Admin API)
-Admin API keys (`sk-ant-admin...`) used to be accepted by the Claude provider but were sent to the OAuth usage endpoint, which always returned 401. They now drive a separate **Claude API (Console)** provider, so Console spend never replaces subscription quota.
+## What changes
 
-- Reads month-to-date organization spend from the Usage and Cost Analytics API (`GET /v1/organizations/analytics/cost`, beta header `analytics-usage-cost-2026-08-24`). The Admin API has no prepaid-balance endpoint.
-- Optional monthly budget:
-  - No budget: the headline number is this month's spend.
-  - Budget set: shows what is left, as a **Ring** (percent of budget, resets on the 1st, UTC) or an **Amount**, user's choice.
-- Key lookup: own Keychain slot, then an admin key previously saved under Claude, then `ANTHROPIC_ADMIN_KEY` (only visible when the app is launched from a shell).
-- The Claude provider ignores admin keys and keeps auto-detecting the Claude Code login.
-- Spend is organization-wide on the server, so usage from remote machines on the same org is already included; no sync needed.
+- **Now Playing on macOS 27.3+ (#20):** the closed notch leaves the artwork and visualizer to the system's menu bar capsule. A setting turns this off. Older systems are unchanged.
+- **Movable notch (#21):** move it anywhere on its display, attach it to screen edges and the Dock, and return it with one click. Adds a context menu, an Auto shape and a **Show edge light** setting.
+- **Dock ends after unlocking (#23):** a notch resting on the Dock keeps its full range after the Mac was locked.
+- **AI Usage memory (#22):** scanning a 96 MB synthetic log now peaks at 8 MB instead of about 144 MB.
+- **Nightly (#24):** already on `main` through #25.
 
-### Provider settings panel
-- Stacked label/field rows. Placeholders were being rendered as a label column by the Form style, which crowded the panel.
-- Custom Base URL is shown only for providers whose fetcher uses it (Codex, Antigravity, MiMo, OpenRouter, DeepSeek, GLM).
+## Behavior changes for existing users
 
-### Widget device names
-With "Hide account emails and usernames" on, every remote machine was shown as "Device N", including names typed in Settings. User-typed names are now kept; hostnames reported by the device are still masked, and device IDs stay opaque.
+- **Hover-to-open is gone.** The notch opens on click, by swiping down, or by dragging files onto it.
+- A display without a physical notch now shows a notch at the top unless an island choice was already stored.
+- The edge light is on by default while media is playing.
+
+## Merge note
+
+`main` was merged into `dev` to resolve a conflict in the project's build number. It keeps 284, the build published as the first nightly; `main` had 283. Apart from that number, `dev` only took `updater/appcast.xml` from `main`.
 
 ## Testing
-- `swift test`: 642 tests pass, including new `ClaudeAdminCostReportTests` and two `MultiMachineTests` cases.
-- App builds (Debug).
-- Called the cost endpoint with a real admin key: HTTP 200. The org had no spend, so the non-empty parse is covered only by unit tests based on the documented response.
-- Not checked by hand: the new settings panel, ring/amount rendering in the notch, and widget device names.
 
-## Ledger
-With a budget set, the remaining amount is budget − spend, so the daily spend ledger tracks the rise in server-reported spend for this provider instead of the drop in remaining. Editing the budget therefore never shows up as spend in trend charts. Other providers are unchanged.]]></description>
-            <enclosure url="https://github.com/Shaun-Z/power.notch/releases/download/v0.2.6/powerNotch.dmg" length="14042630" type="application/octet-stream" sparkle:edSignature="pFhkeWj5no7m7uc0vCIo5W2RY7KcJLcV1VTgYd6VKrIdKxgpiR172itgvqWgXO2CbR0ybntQuh2vJ/ISsGwXAA=="/>
+- CI passed on each PR, including the Xcode 26.6 build.
+- The first nightly was built from `e95b9ac48`, which has the same app code. Its download and signature were checked, but that DMG was not launched.
+- Memory in the running app, idle for about an hour: peak 348 MB (834 MB before #22), then moving between 87 and 145 MB. The live heap did not grow.
+- After unlocking, the Dock's ends were found again in the running app. The full sequence from known ends through lock and unlock was not observed.
+
+## Not tested
+
+- macOS 15 and 26, several displays with the movable notch, moving it on a display with a physical notch, and the Dock on the left or right.
+- Memory while repeatedly dragging and expanding the notch.
+- The edge light costs energy during playback: in a sample window it added about 20 percentage points of WindowServer CPU. Nothing measurable remains after playback stops.
+
+Known limitations are listed in #20 and #21.]]></description>
+            <enclosure url="https://github.com/Shaun-Z/power.notch/releases/download/v0.3.0/powerNotch.dmg" length="14318866" type="application/octet-stream" sparkle:edSignature="8JzR6D7QeptM/OISa6pUF4B44AbzBZe2tfq82twu2G9naEmZLn5nrPDLKr3oq6mhpjATW4R/WzIfzc5Pg81VCA=="/>
         </item>
     </channel>
 </rss>
