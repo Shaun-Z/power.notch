@@ -4,17 +4,17 @@
         <title>powerNotch</title>
         <item>
             <title>0.3.0</title>
-            <pubDate>Thu, 31 Dec 2026 10:29:50 +0000</pubDate>
+            <pubDate>Fri, 01 Jan 2027 10:40:31 +0000</pubDate>
             <link>https://github.com/Shaun-Z/power.notch/commits/dev</link>
             <sparkle:channel>dev</sparkle:channel>
-            <sparkle:version>286</sparkle:version>
+            <sparkle:version>287</sparkle:version>
             <sparkle:shortVersionString>0.3.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
             <description><![CDATA[<h2>Nightly dev</h2>
-<p>Commit: <code>cff0e8e46f266fd4c8292f4039bec8d95dde6ec3</code></p>
-<p>Source: <a href="https://github.com/Shaun-Z/power.notch/commit/cff0e8e46f266fd4c8292f4039bec8d95dde6ec3">View commit</a></p>
+<p>Commit: <code>7f9f6d3352b514a90e28ab0563549b5d3a704f29</code></p>
+<p>Source: <a href="https://github.com/Shaun-Z/power.notch/commit/7f9f6d3352b514a90e28ab0563549b5d3a704f29">View commit</a></p>
 ]]></description>
-            <enclosure url="https://github.com/Shaun-Z/power.notch/releases/download/nightly/powerNotch-nightly.dmg" length="14318834" type="application/octet-stream" sparkle:edSignature="wk94/vQ+IKFEsZWea/lMmg6KWkYxbM+40gOdPj6SRZ8OVy3wiXjG2NeTbW1tkOolQlDZGEp+rczfGy6rcX0hDg=="/>
+            <enclosure url="https://github.com/Shaun-Z/power.notch/releases/download/nightly/powerNotch-nightly.dmg" length="14318811" type="application/octet-stream" sparkle:edSignature="6p2ZI6Wl8Q6Tw2TuKxCICJUq6iorv4yy+eA2sAR3AEulhCS4Thw2YDcw9QS3eMykZp2HstXgZze0nJr1LHcnAQ=="/>
         </item>
     </channel>
 </rss>
